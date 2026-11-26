@@ -1,6 +1,15 @@
 import { ClipboardEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DesktopState } from './desktop';
 import {
+  LANG_STORAGE_KEY,
+  LangCode,
+  SUPPORTED_LANGUAGES,
+  TRANSLATIONS,
+  Translations,
+  detectInitialLang,
+  normalizeLang,
+} from './i18n';
+import {
   CIPHER_SUITE_ID,
   CodeAttachment,
   DecryptedPayload,
@@ -218,11 +227,12 @@ function resampleWaveform(samples: number[], targetCount = 40): number[] {
 
 interface MediaCardProps {
   media: MediaAttachment;
+  t: Translations;
   loadUrl: (m: MediaAttachment) => Promise<string>;
   onZoomImage: (url: string) => void;
 }
 
-function MediaAttachmentView({ media, loadUrl, onZoomImage }: MediaCardProps) {
+function MediaAttachmentView({ media, t, loadUrl, onZoomImage }: MediaCardProps) {
   const [url, setUrl] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
@@ -247,12 +257,12 @@ function MediaAttachmentView({ media, loadUrl, onZoomImage }: MediaCardProps) {
       setUrl(u);
       return u;
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'DECRYPT FAILED');
+      setErr(e instanceof Error ? e.message : t.decryptFailed);
       return '';
     } finally {
       setLoading(false);
     }
-  }, [media, loadUrl]);
+  }, [media, loadUrl, t.decryptFailed]);
 
   useEffect(() => {
     if (autoLoad && !url && !loading && !err) {
@@ -316,7 +326,7 @@ function MediaAttachmentView({ media, loadUrl, onZoomImage }: MediaCardProps) {
             }
           }}
         >
-          {loading ? '...' : playing ? 'PAUSE' : 'PLAY'}
+          {loading ? '...' : playing ? t.pause : t.play}
         </button>
 
         <div
@@ -363,7 +373,7 @@ function MediaAttachmentView({ media, loadUrl, onZoomImage }: MediaCardProps) {
         <span>
           <strong>{media.filename}</strong>{' '}
           <span style={{ color: '#62626d' }}>
-            [{media.kind.toUpperCase()} | {formatBytes(media.sizeBytes)} | E2EE]
+            [{t.mediaKindLabel(media.kind)} | {formatBytes(media.sizeBytes)} | E2EE]
           </span>
         </span>
         <div style={{ display: 'flex', gap: 6 }}>
@@ -375,7 +385,7 @@ function MediaAttachmentView({ media, loadUrl, onZoomImage }: MediaCardProps) {
               disabled={loading}
               onClick={() => void triggerDecrypt()}
             >
-              {loading ? 'DECRYPTING...' : 'DECRYPT & STREAM'}
+              {loading ? t.decrypting : t.decryptAndStream}
             </button>
           )}
           {url && (
@@ -385,7 +395,7 @@ function MediaAttachmentView({ media, loadUrl, onZoomImage }: MediaCardProps) {
               style={{ padding: '2px 8px', fontSize: 10 }}
               onClick={downloadPlain}
             >
-              SAVE
+              {t.save}
             </button>
           )}
         </div>
@@ -393,13 +403,13 @@ function MediaAttachmentView({ media, loadUrl, onZoomImage }: MediaCardProps) {
 
       {err && (
         <div style={{ padding: 10, fontFamily: 'var(--font-mono)', fontSize: 11, color: '#f87171' }}>
-          [DECRYPT ERR] {err}
+          {t.decryptErrPrefix} {err}
         </div>
       )}
 
       {!url && loading && (
         <div style={{ padding: 14, fontFamily: 'var(--font-mono)', fontSize: 11.5, color: '#4ade80' }}>
-          DECRYPTING {media.chunkCount} AES-256-GCM CHUNK(S)...
+          {t.decryptingChunks(media.chunkCount)}
         </div>
       )}
 
@@ -418,7 +428,7 @@ function MediaAttachmentView({ media, loadUrl, onZoomImage }: MediaCardProps) {
 
       {url && media.kind === 'file' && (
         <div style={{ padding: '10px 12px', fontFamily: 'var(--font-mono)', fontSize: 11.5, color: '#9e9ea9' }}>
-          Encrypted attachment verified (SHA-256: {media.cipherSha256.slice(0, 16)}...). Click SAVE to download.
+          {t.attachmentVerified(media.cipherSha256.slice(0, 16))}
         </div>
       )}
     </div>
@@ -426,6 +436,9 @@ function MediaAttachmentView({ media, loadUrl, onZoomImage }: MediaCardProps) {
 }
 
 export default function App() {
+  const [lang, setLang] = useState<LangCode>(() => detectInitialLang());
+  const t = TRANSLATIONS[lang];
+
   const [nodeStatus, setNodeStatus] = useState<NodeStatus | null>(null);
   const [identity, setIdentity] = useState<StoredDeviceIdentity | null>(null);
   const [token, setToken] = useState<string>(() => localStorage.getItem(TOKEN_STORAGE_KEY) || '');
@@ -496,7 +509,7 @@ export default function App() {
   const [newSshTitle, setNewSshTitle] = useState('');
   const [newSshPub, setNewSshPub] = useState('');
   const [backupPass, setBackupPass] = useState('');
-  const [sysNotice, setSysNotice] = useState('READY');
+  const [sysNotice, setSysNotice] = useState(() => TRANSLATIONS[detectInitialLang()].statusReady);
 
   // Desktop Electron Host State
   const desktop = window.devbunkerDesktop;
@@ -581,12 +594,59 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  const changeLanguage = useCallback(
+    (next: LangCode) => {
+      setLang(next);
+      setSysNotice(TRANSLATIONS[next].statusReady);
+      try {
+        localStorage.setItem(LANG_STORAGE_KEY, next);
+      } catch {
+        // Ignore storage errors
+      }
+      if (desktop) {
+        void desktop
+          .setLanguage(next)
+          .then((st) => setDesktopState(st))
+          .catch(() => {});
+      }
+    },
+    [desktop]
+  );
+
+  useEffect(() => {
     if (!desktop) return;
     desktop
       .getState()
       .then((st) => {
         setDesktopState(st);
         setRemoteUrlInput(st.remoteUrl || '');
+        let saved: string | null = null;
+        try {
+          saved = localStorage.getItem(LANG_STORAGE_KEY);
+        } catch {
+          // Ignore storage errors
+        }
+        if (saved) {
+          const targetLang = normalizeLang(saved);
+          if (st.language !== targetLang) {
+            void desktop
+              .setLanguage(targetLang)
+              .then((updated) => setDesktopState(updated))
+              .catch(() => {});
+          }
+        } else if (st.language) {
+          const detected = normalizeLang(st.language);
+          setLang(detected);
+          setSysNotice(TRANSLATIONS[detected].statusReady);
+          try {
+            localStorage.setItem(LANG_STORAGE_KEY, detected);
+          } catch {
+            // Ignore storage errors
+          }
+        }
       })
       .catch(() => {});
     const unsub = desktop.onWindowState((isMax) => {
@@ -684,7 +744,7 @@ export default function App() {
         return wires.map((wire) => ({
           wire,
           signatureVerified: false,
-          decryptError: 'AWAITING EPOCH KEY',
+          decryptError: t.awaitingEpochKey,
         }));
       }
 
@@ -711,13 +771,13 @@ export default function App() {
           out.push({
             wire,
             signatureVerified: false,
-            decryptError: 'KEY/EPOCH MISMATCH',
+            decryptError: t.keyEpochMismatch,
           });
         }
       }
       return out;
     },
-    []
+    [t.awaitingEpochKey, t.keyEpochMismatch]
   );
 
   const refreshWorkspace = useCallback(async () => {
@@ -831,7 +891,7 @@ export default function App() {
           refreshWorkspace().catch(() => {});
           if (frame.type === 'repo.pushed') {
             const p = frame.payload as { repo_slug: string; branch: string; via: string };
-            setSysNotice(`GIT PUSH // ${p.repo_slug}:${p.branch} (${p.via.toUpperCase()})`);
+            setSysNotice(t.statusGitPushed(p.repo_slug, p.branch, p.via.toUpperCase()));
             if (p.repo_slug === activeRepoSlug) {
               loadRepoInspector(p.repo_slug, activeRef, treePath).catch(() => {});
             }
@@ -906,12 +966,13 @@ export default function App() {
     loadActiveChannelHistory,
     loadRepoInspector,
     refreshWorkspace,
+    t,
   ]);
 
   async function handleAuthSubmit(e: FormEvent) {
     e.preventDefault();
     if (!window.crypto?.subtle) {
-      setAuthError('WebCrypto unavailable. Access via localhost or HTTPS.');
+      setAuthError(t.webCryptoErr);
       return;
     }
     setAuthError('');
@@ -939,7 +1000,7 @@ export default function App() {
       setCurrentUser(res.user);
       setPassword('');
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Authentication failed');
+      setAuthError(err instanceof Error ? err.message : t.authFailed);
     } finally {
       setAuthBusy(false);
     }
@@ -952,7 +1013,7 @@ export default function App() {
       epochKey = await ensureChannelEpochKey(ch, channelDevices);
     }
     if (!epochKey) {
-      throw new Error('Channel E2EE key unavailable');
+      throw new Error(t.channelE2eeUnavailable);
     }
     const { ciphertextEnvelope, signatureB64 } = await encryptAndSignMessage(
       payload,
@@ -1001,9 +1062,9 @@ export default function App() {
         setCodeContent('');
         setAttachCodeOpen(false);
       }
-      setSysNotice('E2EE ENVELOPE DISPATCHED');
+      setSysNotice(t.statusEnvelopeSent);
     } catch (err) {
-      setSysNotice(err instanceof Error ? err.message : 'SEND ERROR');
+      setSysNotice(err instanceof Error ? err.message : t.statusSendErr);
     } finally {
       setSending(false);
     }
@@ -1076,7 +1137,7 @@ export default function App() {
     if (!activeChannel || !identity || !token) return;
     setSending(true);
     try {
-      setUploadStatus(`INITIALIZING BLOB UPLOAD (${opts.filename})...`);
+      setUploadStatus(t.statusInitUpload(opts.filename));
       const initRes = await apiFetch<{
         blob_id: string;
         chunk_size_bytes: number;
@@ -1087,9 +1148,7 @@ export default function App() {
       });
 
       if (rawBlob.size > initRes.max_attachment_bytes) {
-        throw new Error(
-          `File exceeds limit (${formatBytes(initRes.max_attachment_bytes)})`
-        );
+        throw new Error(t.statusFileTooLarge(formatBytes(initRes.max_attachment_bytes)));
       }
 
       const chunkSize = initRes.chunk_size_bytes || 4 * 1024 * 1024;
@@ -1100,7 +1159,7 @@ export default function App() {
       let totalCipherBytes = 0;
 
       for (let i = 0; i < chunkCount; i++) {
-        setUploadStatus(`ENCRYPTING & UPLOADING CHUNK ${i + 1}/${chunkCount}...`);
+        setUploadStatus(t.statusUploadingChunk(i + 1, chunkCount));
         const slice = rawBlob.slice(i * chunkSize, (i + 1) * chunkSize);
         const plainBytes = new Uint8Array(await slice.arrayBuffer());
         const cipherBytes = await encryptMediaChunk(
@@ -1160,9 +1219,9 @@ export default function App() {
         sentAt: Date.now(),
       });
       setDraftText('');
-      setSysNotice(`E2EE ${opts.kind.toUpperCase()} DISPATCHED`);
+      setSysNotice(t.statusMediaDispatched(opts.kind));
     } catch (err) {
-      setSysNotice(err instanceof Error ? err.message : 'MEDIA UPLOAD FAILED');
+      setSysNotice(err instanceof Error ? err.message : t.statusMediaFailed);
     } finally {
       setUploadStatus('');
       setSending(false);
@@ -1171,7 +1230,7 @@ export default function App() {
 
   async function processAndSendFile(file: File) {
     if (file.type.startsWith('image/')) {
-      setUploadStatus('STRIPPING EXIF METADATA LOCALLY...');
+      setUploadStatus(t.statusStrippingExif);
       const clean = await stripImageExif(file);
       const ext = clean.blob.type === 'image/png' ? 'png' : 'webp';
       const base = file.name.replace(/\.[^.]+$/, '') || 'image';
@@ -1222,7 +1281,7 @@ export default function App() {
 
   async function startVoiceRecording() {
     if (recording || !navigator.mediaDevices?.getUserMedia) {
-      setSysNotice('MICROPHONE API UNAVAILABLE');
+      setSysNotice(t.statusMicUnavailable);
       return;
     }
     try {
@@ -1305,7 +1364,7 @@ export default function App() {
       recorder.start(250);
     } catch (err) {
       setRecording(false);
-      setSysNotice(err instanceof Error ? err.message : 'MIC PERMISSION DENIED');
+      setSysNotice(err instanceof Error ? err.message : t.statusMicDenied);
     }
   }
 
@@ -1390,10 +1449,10 @@ export default function App() {
       });
 
       setPushDrawerMsgId('');
-      setSysNotice(`COMMITTED ${res.commit.short_sha} -> ${res.repo_slug}:${res.branch}`);
+      setSysNotice(t.statusCommitted(res.commit.short_sha, res.repo_slug, res.branch));
       await refreshWorkspace();
     } catch (err) {
-      setSysNotice(err instanceof Error ? err.message : 'GIT COMMIT FAILED');
+      setSysNotice(err instanceof Error ? err.message : t.statusCommitFailed);
     } finally {
       setPushBusy(false);
     }
@@ -1408,7 +1467,7 @@ export default function App() {
       const detail = await apiFetch<CommitInfo>(`/api/v1/repos/${repoSlug}/commits/${sha}`);
       setSelectedCommit(detail);
     } catch (err) {
-      setSysNotice(err instanceof Error ? err.message : 'COMMIT FETCH FAILED');
+      setSysNotice(err instanceof Error ? err.message : t.statusCommitFetchFailed);
     }
   }
 
@@ -1430,7 +1489,7 @@ export default function App() {
       setNewChannelTopic('');
       setNewChannelOpen(false);
     } catch (err) {
-      setSysNotice(err instanceof Error ? err.message : 'CHANNEL ERROR');
+      setSysNotice(err instanceof Error ? err.message : t.statusChannelErr);
     }
   }
 
@@ -1454,9 +1513,9 @@ export default function App() {
       setNewRepoSlug('');
       setNewRepoDesc('');
       setNewRepoOpen(false);
-      setSysNotice(`REPO INITIALIZED // ${created.slug}.git`);
+      setSysNotice(t.statusRepoInit(created.slug));
     } catch (err) {
-      setSysNotice(err instanceof Error ? err.message : 'REPO CREATE ERROR');
+      setSysNotice(err instanceof Error ? err.message : t.statusRepoCreateErr);
     }
   }
 
@@ -1477,13 +1536,13 @@ export default function App() {
           }),
         }
       );
-      setSysNotice(`COMMITTED ${res.commit.short_sha}`);
+      setSysNotice(t.statusCommitShort(res.commit.short_sha));
       setForgeSubView('tree');
       setViewingBlob(null);
       await refreshWorkspace();
       await loadRepoInspector(activeRepo.slug, activeRef || 'main', treePath);
     } catch (err) {
-      setSysNotice(err instanceof Error ? err.message : 'COMMIT ERROR');
+      setSysNotice(err instanceof Error ? err.message : t.statusCommitFailed);
     }
   }
 
@@ -1500,7 +1559,7 @@ export default function App() {
       );
       setViewingBlob(res);
     } catch (err) {
-      setSysNotice(err instanceof Error ? err.message : 'BLOB READ ERROR');
+      setSysNotice(err instanceof Error ? err.message : t.statusBlobReadErr);
     }
   }
 
@@ -1512,9 +1571,9 @@ export default function App() {
       });
       setLatestInvite(inv.code);
       await navigator.clipboard?.writeText(inv.code).catch(() => {});
-      setSysNotice(`INVITE COPIED // ${inv.code}`);
+      setSysNotice(t.statusInviteCopied(inv.code));
     } catch (err) {
-      setSysNotice(err instanceof Error ? err.message : 'INVITE ERROR');
+      setSysNotice(err instanceof Error ? err.message : t.statusInviteErr);
     }
   }
 
@@ -1532,21 +1591,21 @@ export default function App() {
       setNewSshTitle('');
       setNewSshPub('');
       await refreshWorkspace();
-      setSysNotice('SSH PUBLIC KEY REGISTERED');
+      setSysNotice(t.statusSshRegistered);
     } catch (err) {
-      setSysNotice(err instanceof Error ? err.message : 'INVALID SSH KEY');
+      setSysNotice(err instanceof Error ? err.message : t.statusInvalidSshKey);
     }
   }
 
   async function handleDeleteSSHKey(id: string) {
     await apiFetch(`/api/v1/ssh-keys/${id}`, { method: 'DELETE' });
     await refreshWorkspace();
-    setSysNotice('SSH KEY REVOKED');
+    setSysNotice(t.statusSshRevoked);
   }
 
   async function handleDownloadBackup() {
     if (backupPass.length < 8) {
-      setSysNotice('PASSPHRASE MUST BE 8+ CHARS');
+      setSysNotice(t.statusPassphraseShort);
       return;
     }
     const json = await exportEncryptedKeyBackup(backupPass, currentUser?.username || 'default');
@@ -1558,7 +1617,7 @@ export default function App() {
     a.click();
     URL.revokeObjectURL(url);
     setBackupPass('');
-    setSysNotice('E2EE KEY VAULT EXPORTED');
+    setSysNotice(t.statusVaultExported);
   }
 
   function handleLogout() {
@@ -1589,6 +1648,24 @@ export default function App() {
     );
   }
 
+  function renderLangSelect() {
+    return (
+      <select
+        className="lang-select"
+        aria-label={t.interfaceLanguage}
+        title={t.interfaceLanguage}
+        value={lang}
+        onChange={(e) => changeLanguage(e.target.value as LangCode)}
+      >
+        {SUPPORTED_LANGUAGES.map((opt) => (
+          <option key={opt.code} value={opt.code}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
+    );
+  }
+
   function renderWindowControls() {
     if (!desktop) return null;
     const isRemote = desktopState?.mode === 'remote';
@@ -1602,15 +1679,15 @@ export default function App() {
             setDesktopError('');
             setDesktopModalOpen(true);
           }}
-          title="Настройки узла, автозапуска и фонового режима"
+          title={t.nodeSettingsTooltip}
         >
-          {isRemote ? '[NODE: REMOTE]' : '[NODE: LOCAL]'}
+          {isRemote ? t.nodeRemoteBadge : t.nodeLocalBadge}
         </button>
         <div className="win-controls">
           <button
             type="button"
             className="win-btn"
-            title="Свернуть"
+            title={t.winMinimize}
             onClick={() => void desktop.minimize()}
           >
             _
@@ -1618,7 +1695,7 @@ export default function App() {
           <button
             type="button"
             className="win-btn"
-            title={desktopState?.isMaximized ? 'Восстановить' : 'Развернуть'}
+            title={desktopState?.isMaximized ? t.winRestore : t.winMaximize}
             onClick={() => void desktop.toggleMaximize()}
           >
             {desktopState?.isMaximized ? '[]' : '[ ]'}
@@ -1626,7 +1703,7 @@ export default function App() {
           <button
             type="button"
             className="win-btn win-close"
-            title="Свернуть в фоновый значок (трей)"
+            title={t.winCloseToTray}
             onClick={() => void desktop.closeToTray()}
           >
             X
@@ -1643,14 +1720,14 @@ export default function App() {
       <div className="modal-backdrop" onClick={() => setDesktopModalOpen(false)}>
         <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
           <div className="modal-head">
-            <span>DESKTOP NODE &amp; BACKGROUND TRAY SETTINGS</span>
+            <span>{t.desktopModalTitle}</span>
             <button
               type="button"
               className="btn"
               style={{ padding: '2px 7px', fontSize: 10.5 }}
               onClick={() => setDesktopModalOpen(false)}
             >
-              CLOSE
+              {t.close}
             </button>
           </div>
           <div className="modal-body">
@@ -1658,7 +1735,26 @@ export default function App() {
 
             <div style={{ marginBottom: 14 }}>
               <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: '#62626d', marginBottom: 6 }}>
-                CONNECTION MODE
+                {t.interfaceLanguage}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                {SUPPORTED_LANGUAGES.map((opt) => (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    className={`btn ${lang === opt.code ? 'btn-tactical' : ''}`}
+                    style={{ padding: '5px 4px', fontSize: 10.5 }}
+                    onClick={() => changeLanguage(opt.code)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ marginBottom: 14 }}>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: '#62626d', marginBottom: 6 }}>
+                {t.connectionMode}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                 <button
@@ -1673,13 +1769,13 @@ export default function App() {
                       setDesktopState(st);
                       setDesktopModalOpen(false);
                     } catch (err) {
-                      setDesktopError(err instanceof Error ? err.message : 'Switch failed');
+                      setDesktopError(err instanceof Error ? err.message : t.switchFailed);
                     } finally {
                       setDesktopBusy(false);
                     }
                   }}
                 >
-                  LOCAL EMBEDDED SERVER
+                  {t.localEmbeddedServer}
                 </button>
                 <button
                   type="button"
@@ -1689,7 +1785,7 @@ export default function App() {
                     setDesktopState((prev) => (prev ? { ...prev, mode: 'remote' } : prev))
                   }
                 >
-                  REMOTE TEAM BUNKER
+                  {t.remoteTeamBunker}
                 </button>
               </div>
             </div>
@@ -1709,7 +1805,7 @@ export default function App() {
                     setDesktopState(st);
                     setDesktopModalOpen(false);
                   } catch (err) {
-                    setDesktopError(err instanceof Error ? err.message : 'Connection failed');
+                    setDesktopError(err instanceof Error ? err.message : t.connectionFailed);
                   } finally {
                     setDesktopBusy(false);
                   }
@@ -1717,7 +1813,7 @@ export default function App() {
                 style={{ marginBottom: 16 }}
               >
                 <div className="field">
-                  <label>Remote DevBunker Server URL</label>
+                  <label>{t.remoteServerUrlLabel}</label>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <input
                       className="input mono"
@@ -1727,7 +1823,7 @@ export default function App() {
                       required
                     />
                     <button type="submit" className="btn btn-solid" disabled={desktopBusy}>
-                      {desktopBusy ? 'CONNECTING...' : 'CONNECT ->'}
+                      {desktopBusy ? t.connecting : t.connectBtn}
                     </button>
                   </div>
                 </div>
@@ -1735,7 +1831,7 @@ export default function App() {
             ) : (
               <div style={{ marginBottom: 16 }}>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: '#62626d' }}>
-                  LOCAL SERVER STATUS &amp; DATA DIRECTORY
+                  {t.localServerStatusDir}
                 </div>
                 <div className="mono-box" style={{ marginBottom: 8 }}>
                   {desktopState?.localUrl || 'http://127.0.0.1:8080'} | {desktopState?.dataDir || '%APPDATA%\\DevBunker\\server-data'}
@@ -1746,7 +1842,7 @@ export default function App() {
                     className="btn"
                     onClick={() => void desktop.openDataDir()}
                   >
-                    OPEN DATA FOLDER
+                    {t.openDataFolder}
                   </button>
                   <button
                     type="button"
@@ -1757,13 +1853,13 @@ export default function App() {
                       try {
                         const st = await desktop.restartLocalServer();
                         setDesktopState(st);
-                        setSysNotice('LOCAL SERVER RESTARTED');
+                        setSysNotice(t.localServerRestarted);
                       } finally {
                         setDesktopBusy(false);
                       }
                     }}
                   >
-                    RESTART LOCAL SERVER
+                    {t.restartLocalServer}
                   </button>
                 </div>
               </div>
@@ -1782,10 +1878,10 @@ export default function App() {
             >
               <div>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
-                  Запускать вместе с Windows в фоне
+                  {t.autoStartTitle(desktop.platform)}
                 </div>
                 <div style={{ fontSize: 11, color: '#62626d' }}>
-                  Сворачивается в правую панель фоновых значков (трей) при закрытии окна
+                  {t.autoStartDesc(desktop.platform)}
                 </div>
               </div>
               <button
@@ -1796,7 +1892,7 @@ export default function App() {
                   setDesktopState((prev) => (prev ? { ...prev, autoStart: next } : prev));
                 }}
               >
-                {desktopState?.autoStart ? 'ON' : 'OFF'}
+                {desktopState?.autoStart ? t.on : t.off}
               </button>
             </div>
 
@@ -1806,7 +1902,7 @@ export default function App() {
                 className="btn btn-danger"
                 onClick={() => void desktop.quitApp()}
               >
-                Полностью выйти (Остановить сервер)
+                {t.quitStopServer}
               </button>
             </div>
           </div>
@@ -1824,26 +1920,29 @@ export default function App() {
           <header className="desktop-auth-bar desktop-drag">
             <div className="brand-mark">
               <span className="brand-sq" />
-              <span>DEVBUNKER DESKTOP</span>
+              <span>{t.desktopAuthBarTitle}</span>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', height: '100%' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: '100%' }}>
               {renderWindowControls()}
             </div>
           </header>
         )}
         <div className="auth-frame">
           <div className="auth-frame-top">
-            <span>DEVBUNKER // NODE v{nodeStatus?.version || '0.6.0'}</span>
-            <span style={{ color: '#4ade80' }}>AIR-GAP: {nodeStatus?.air_gapped ? 'ON' : 'OFF'}</span>
+            <span>DEVBUNKER // NODE v{nodeStatus?.version || '0.6.1'}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ color: '#4ade80' }}>
+                {t.airGap}: {nodeStatus?.air_gapped ? t.onWord : t.offWord}
+              </span>
+              {renderLangSelect()}
+            </div>
           </div>
           <div className="auth-frame-body">
             <h1 className="auth-heading">
-              {isFirstSetup ? 'INITIALIZE BUNKER' : 'AUTHENTICATE'}
+              {isFirstSetup ? t.initBunkerTitle : t.authTitle}
             </h1>
             <p className="auth-desc">
-              {isFirstSetup
-                ? 'Provision the primary owner account, local E2EE device identity, and core Git bare repository.'
-                : 'Local End-to-End Encrypted engineering workspace & Git forge.'}
+              {isFirstSetup ? t.initBunkerDesc : t.authDesc}
             </p>
 
             {!isFirstSetup && (
@@ -1853,14 +1952,14 @@ export default function App() {
                   className={`seg-btn ${authMode === 'login' ? 'active' : ''}`}
                   onClick={() => setAuthMode('login')}
                 >
-                  01 / Sign In
+                  {t.tabSignIn}
                 </button>
                 <button
                   type="button"
                   className={`seg-btn ${authMode === 'register' ? 'active' : ''}`}
                   onClick={() => setAuthMode('register')}
                 >
-                  02 / Join Invite
+                  {t.tabJoinInvite}
                 </button>
               </div>
             )}
@@ -1869,7 +1968,7 @@ export default function App() {
 
             <form onSubmit={handleAuthSubmit}>
               <div className="field">
-                <label>Handle / Username</label>
+                <label>{t.handleLabel}</label>
                 <input
                   className="input mono"
                   value={username}
@@ -1881,7 +1980,7 @@ export default function App() {
 
               {authMode === 'register' && (
                 <div className="field">
-                  <label>Display Name</label>
+                  <label>{t.displayNameLabel}</label>
                   <input
                     className="input"
                     value={displayName}
@@ -1892,13 +1991,13 @@ export default function App() {
               )}
 
               <div className="field">
-                <label>Passphrase (Argon2id-64MB)</label>
+                <label>{t.passphraseLabel}</label>
                 <input
                   type="password"
                   className="input mono"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Min 8 chars"
+                  placeholder={t.min8Chars}
                   required
                 />
               </div>
@@ -1907,7 +2006,7 @@ export default function App() {
                 !isFirstSetup &&
                 nodeStatus?.registration_mode === 'invite_only' && (
                   <div className="field">
-                    <label>Access Token / Invite</label>
+                    <label>{t.inviteTokenLabel}</label>
                     <input
                       className="input mono"
                       value={inviteCode}
@@ -1925,19 +2024,19 @@ export default function App() {
                 disabled={authBusy}
               >
                 {authBusy
-                  ? 'DERIVING KEYS...'
+                  ? t.derivingKeys
                   : isFirstSetup
-                  ? 'PROVISION OWNER & START ->'
+                  ? t.provisionOwnerBtn
                   : authMode === 'login'
-                  ? 'UNLOCK SESSION ->'
-                  : 'VERIFY INVITE & JOIN ->'}
+                  ? t.unlockSessionBtn
+                  : t.verifyJoinBtn}
               </button>
             </form>
 
             {identity && (
               <div style={{ marginTop: 18 }}>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: '#62626d' }}>
-                  LOCAL DEVICE KEY FINGERPRINT (SHA-256)
+                  {t.deviceFingerprintLabel}
                 </div>
                 <div className="mono-box">{identity.fingerprint}</div>
               </div>
@@ -1965,21 +2064,21 @@ export default function App() {
               className={`nav-tab ${activeTab === 'messenger' ? 'active' : ''}`}
               onClick={() => setActiveTab('messenger')}
             >
-              [01 // MESSENGER]
+              {t.tabMessenger}
             </button>
             <button
               type="button"
               className={`nav-tab ${activeTab === 'forge' ? 'active' : ''}`}
               onClick={() => setActiveTab('forge')}
             >
-              [02 // GIT FORGE ({repos.length})]
+              {t.tabGitForge(repos.length)}
             </button>
             <button
               type="button"
               className={`nav-tab ${activeTab === 'access' ? 'active' : ''}`}
               onClick={() => setActiveTab('access')}
             >
-              [03 // ACCESS &amp; SSH]
+              {t.tabAccessSsh}
             </button>
           </nav>
         </div>
@@ -1989,8 +2088,9 @@ export default function App() {
           <span>DB:{(nodeStatus?.database_driver || 'sqlite').toUpperCase()}</span>
           <span>SSH::{nodeStatus?.git_ssh_port || 2222}</span>
           <span style={{ color: '#ededf0' }}>@{currentUser.username}</span>
+          {renderLangSelect()}
           <button type="button" className="btn" style={{ padding: '3px 8px' }} onClick={handleLogout}>
-            LOCK
+            {t.lockBtn}
           </button>
           {renderWindowControls()}
         </div>
@@ -2002,14 +2102,14 @@ export default function App() {
           <aside className="left-rail">
             <div className="rail-block">
               <div className="rail-head">
-                <span>Channels ({channels.length})</span>
+                <span>{t.channelsHead(channels.length)}</span>
                 <button
                   type="button"
                   className="btn"
                   style={{ padding: '2px 6px', fontSize: 10 }}
                   onClick={() => setNewChannelOpen((v) => !v)}
                 >
-                  + NEW
+                  {t.newBtn}
                 </button>
               </div>
 
@@ -2018,7 +2118,7 @@ export default function App() {
                   <input
                     className="input mono"
                     style={{ marginBottom: 6 }}
-                    placeholder="slug (e.g. backend-core)"
+                    placeholder={t.channelSlugPlaceholder}
                     value={newChannelSlug}
                     onChange={(e) => setNewChannelSlug(e.target.value)}
                     required
@@ -2026,7 +2126,7 @@ export default function App() {
                   <input
                     className="input"
                     style={{ marginBottom: 6 }}
-                    placeholder="Topic"
+                    placeholder={t.topicPlaceholder}
                     value={newChannelTopic}
                     onChange={(e) => setNewChannelTopic(e.target.value)}
                   />
@@ -2036,11 +2136,11 @@ export default function App() {
                     value={newChannelKind}
                     onChange={(e) => setNewChannelKind(e.target.value as 'team' | 'repo')}
                   >
-                    <option value="repo">TYPE: REPO CHANNEL</option>
-                    <option value="team">TYPE: TEAM CHANNEL</option>
+                    <option value="repo">{t.typeRepoChannel}</option>
+                    <option value="team">{t.typeTeamChannel}</option>
                   </select>
                   <button type="submit" className="btn btn-solid" style={{ width: '100%' }}>
-                    CREATE CHANNEL
+                    {t.createChannelBtn}
                   </button>
                 </form>
               )}
@@ -2063,7 +2163,7 @@ export default function App() {
 
             <div className="rail-block">
               <div className="rail-head">
-                <span>Git Repositories</span>
+                <span>{t.gitReposHead}</span>
                 <button
                   type="button"
                   className="btn"
@@ -2073,12 +2173,12 @@ export default function App() {
                     setActiveTab('forge');
                   }}
                 >
-                  + REPO
+                  {t.plusRepoBtn}
                 </button>
               </div>
               {repos.length === 0 && (
                 <div style={{ fontSize: 11, color: '#62626d', padding: '2px 4px' }}>
-                  No bare repos yet. Click + REPO or Push to Repo on any code block.
+                  {t.noBareReposYet}
                 </div>
               )}
               {repos.map((r) => (
@@ -2094,7 +2194,7 @@ export default function App() {
                 >
                   <span>{r.slug}.git</span>
                   <span style={{ fontSize: 10, color: '#eab308' }}>
-                    {r.head_commit?.short_sha || 'EMPTY'}
+                    {r.head_commit?.short_sha || t.emptyTag}
                   </span>
                 </button>
               ))}
@@ -2102,19 +2202,19 @@ export default function App() {
 
             <div className="rail-block" style={{ borderBottom: 'none' }}>
               <div className="rail-head">
-                <span>Roster ({users.length})</span>
+                <span>{t.rosterHead(users.length)}</span>
                 <button
                   type="button"
                   className="btn"
                   style={{ padding: '2px 6px', fontSize: 10 }}
                   onClick={handleGenerateInvite}
                 >
-                  + INVITE
+                  {t.plusInviteBtn}
                 </button>
               </div>
               {latestInvite && (
                 <div className="mono-box" style={{ marginBottom: 8, color: '#4ade80' }}>
-                  TOKEN: {latestInvite}
+                  {t.tokenPrefix}: {latestInvite}
                 </div>
               )}
               {users.map((u) => (
@@ -2134,7 +2234,7 @@ export default function App() {
             <div className="stream-header">
               <div className="stream-title">
                 <h2>
-                  {activeChannel ? `// ${activeChannel.slug}` : '// SELECT CHANNEL'}
+                  {activeChannel ? `// ${activeChannel.slug}` : t.selectChannel}
                 </h2>
                 <span className="stream-topic">{activeChannel?.topic}</span>
               </div>
@@ -2148,17 +2248,17 @@ export default function App() {
                       setActiveTab('forge');
                     }}
                   >
-                    REPO: {linkedRepoForChannel.slug}.git -&gt;
+                    {t.repoBtn(linkedRepoForChannel.slug)}
                   </button>
                 )}
-                <span className="tag">EPOCH #{activeChannel?.current_epoch || 1}</span>
+                <span className="tag">{t.epochBadge(activeChannel?.current_epoch || 1)}</span>
               </div>
             </div>
 
             <div className="stream-log">
               {messages.length === 0 && (
                 <div style={{ padding: '28px 20px', fontFamily: 'var(--font-mono)', color: '#62626d', fontSize: 12 }}>
-                  [CHANNEL READY] Zero-knowledge E2EE active. Attach code or diffs with [+ CODE] and commit straight to Git via [PUSH TO REPO].
+                  {t.channelReadyHint}
                 </div>
               )}
 
@@ -2201,14 +2301,14 @@ export default function App() {
                             setExpandedCipherIds((prev) => ({ ...prev, [msgId]: !prev[msgId] }))
                           }
                         >
-                          {showRaw ? 'HIDE RAW' : 'RAW'}
+                          {showRaw ? t.hideRawBtn : t.rawBtn}
                         </button>
                       </div>
                     </div>
 
                     {item.decryptError ? (
                       <div className="log-body" style={{ color: '#f87171', fontFamily: 'var(--font-mono)', fontSize: 12 }}>
-                        [DECRYPT ERR: {item.decryptError}]
+                        {t.decryptErrPrefix}: {item.decryptError}
                       </div>
                     ) : (
                       <>
@@ -2219,6 +2319,7 @@ export default function App() {
                         {item.decrypted?.media && (
                           <MediaAttachmentView
                             media={item.decrypted.media}
+                            t={t}
                             loadUrl={decryptMediaToURL}
                             onZoomImage={(u) => setLightboxUrl(u)}
                           />
@@ -2238,10 +2339,10 @@ export default function App() {
                                   style={{ padding: '2px 8px', fontSize: 10.5 }}
                                   onClick={() => {
                                     void navigator.clipboard?.writeText(code.content);
-                                    setSysNotice('SNIPPET COPIED');
+                                    setSysNotice(t.statusSnippetCopied);
                                   }}
                                 >
-                                  COPY
+                                  {t.copyBtn}
                                 </button>
                                 <button
                                   type="button"
@@ -2249,7 +2350,7 @@ export default function App() {
                                   style={{ padding: '2px 9px', fontSize: 10.5 }}
                                   onClick={() => openPushDrawer(msgId, code)}
                                 >
-                                  PUSH TO REPO -&gt;
+                                  {t.pushToRepoBtn}
                                 </button>
                               </div>
                             </div>
@@ -2260,7 +2361,7 @@ export default function App() {
                               <div className="push-drawer">
                                 <div>
                                   <label style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: '#9e9ea9' }}>
-                                    TARGET REPOSITORY
+                                    {t.targetRepoLabel}
                                   </label>
                                   {repos.length > 0 ? (
                                     <select
@@ -2277,7 +2378,7 @@ export default function App() {
                                   ) : (
                                     <input
                                       className="input mono"
-                                      placeholder="core-repo (auto-init)"
+                                      placeholder={t.autoInitPlaceholder}
                                       value={pushRepoSlug}
                                       onChange={(e) => setPushRepoSlug(e.target.value)}
                                     />
@@ -2286,7 +2387,7 @@ export default function App() {
 
                                 <div>
                                   <label style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: '#9e9ea9' }}>
-                                    BRANCH &amp; MODE
+                                    {t.branchAndModeLabel}
                                   </label>
                                   <div style={{ display: 'flex', gap: 4 }}>
                                     <input
@@ -2301,20 +2402,20 @@ export default function App() {
                                       value={pushMode}
                                       onChange={(e) => setPushMode(e.target.value as 'file' | 'patch')}
                                     >
-                                      <option value="file">FILE</option>
-                                      <option value="patch">PATCH</option>
+                                      <option value="file">{t.modeFile}</option>
+                                      <option value="patch">{t.modePatch}</option>
                                     </select>
                                   </div>
                                 </div>
 
                                 <div>
                                   <label style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: '#9e9ea9' }}>
-                                    {pushMode === 'file' ? 'REPO FILE PATH' : 'UNIFIED GIT APPLY'}
+                                    {pushMode === 'file' ? t.repoFilePathLabel : t.unifiedGitApplyLabel}
                                   </label>
                                   <input
                                     className="input mono"
                                     disabled={pushMode === 'patch'}
-                                    value={pushMode === 'file' ? pushFilePath : '(paths read from diff)'}
+                                    value={pushMode === 'file' ? pushFilePath : t.pathsFromDiff}
                                     onChange={(e) => setPushFilePath(e.target.value)}
                                   />
                                 </div>
@@ -2322,7 +2423,7 @@ export default function App() {
                                 <div style={{ gridColumn: '1 / -1', display: 'flex', gap: 8 }}>
                                   <input
                                     className="input mono"
-                                    placeholder="Commit message..."
+                                    placeholder={t.commitMsgPlaceholder}
                                     value={pushCommitMsg}
                                     onChange={(e) => setPushCommitMsg(e.target.value)}
                                   />
@@ -2332,7 +2433,7 @@ export default function App() {
                                     disabled={pushBusy}
                                     onClick={() => void handlePushCodeToRepo(code)}
                                   >
-                                    {pushBusy ? 'COMMITTING...' : 'COMMIT & SYNC ->'}
+                                    {pushBusy ? t.committingBtn : t.commitAndSyncBtn}
                                   </button>
                                 </div>
                               </div>
@@ -2358,7 +2459,7 @@ export default function App() {
                                 void inspectCommitInForge(sync.repoSlug, sync.sha, sync.branch)
                               }
                             >
-                              INSPECT DIFF -&gt;
+                              {t.inspectDiffBtn}
                             </button>
                           </div>
                         )}
@@ -2367,9 +2468,9 @@ export default function App() {
 
                     {showRaw && (
                       <div className="cipher-dump">
-                        <div>CIPHERTEXT (AES-256-GCM): {item.wire.ciphertext_envelope}</div>
+                        <div>{t.ciphertextLabel}: {item.wire.ciphertext_envelope}</div>
                         <div style={{ marginTop: 4 }}>
-                          SIGNATURE (ECDSA-P256): {item.wire.signature_b64}
+                          {t.signatureLabel}: {item.wire.signature_b64}
                         </div>
                       </div>
                     )}
@@ -2394,7 +2495,7 @@ export default function App() {
                 <div className="rec-dock">
                   <div style={{ display: 'flex', alignItems: 'center', fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
                     <span className="rec-dot" />
-                    <span>REC {formatDuration(recSeconds)}</span>
+                    <span>{t.recPrefix} {formatDuration(recSeconds)}</span>
                   </div>
                   <div className="wave-bars" style={{ maxWidth: 320 }}>
                     {recBars.map((h, i) => (
@@ -2411,14 +2512,14 @@ export default function App() {
                       className="btn"
                       onClick={() => stopVoiceRecording(false)}
                     >
-                      CANCEL
+                      {t.cancelBtn}
                     </button>
                     <button
                       type="button"
                       className="btn btn-tactical"
                       onClick={() => stopVoiceRecording(true)}
                     >
-                      SEND VOICE -&gt;
+                      {t.sendVoiceBtn}
                     </button>
                   </div>
                 </div>
@@ -2451,13 +2552,13 @@ export default function App() {
                       className="btn"
                       onClick={() => setAttachCodeOpen(false)}
                     >
-                      CLOSE
+                      {t.close}
                     </button>
                   </div>
                   <textarea
                     className="input mono"
                     style={{ minHeight: 110, resize: 'vertical' }}
-                    placeholder="Paste source file or unified diff..."
+                    placeholder={t.pasteCodePlaceholder}
                     value={codeContent}
                     onChange={(e) => setCodeContent(e.target.value)}
                   />
@@ -2471,34 +2572,34 @@ export default function App() {
                   style={{ height: 38 }}
                   onClick={() => setAttachCodeOpen((v) => !v)}
                 >
-                  {attachCodeOpen ? '[- CODE]' : '[+ CODE]'}
+                  {attachCodeOpen ? t.codeBtnClose : t.codeBtnOpen}
                 </button>
                 <button
                   type="button"
                   className="btn"
                   style={{ height: 38 }}
                   disabled={sending || recording}
-                  title="Attach encrypted photo, video, or file (you can also paste screenshots with Ctrl+V)"
+                  title={t.mediaBtnTooltip}
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  [+ MEDIA]
+                  {t.mediaBtn}
                 </button>
                 <button
                   type="button"
                   className={`btn ${recording ? 'btn-danger' : ''}`}
                   style={{ height: 38 }}
                   disabled={sending}
-                  title="Record encrypted voice message"
+                  title={t.micBtnTooltip}
                   onClick={() => {
                     if (recording) stopVoiceRecording(true);
                     else void startVoiceRecording();
                   }}
                 >
-                  {recording ? '[STOP]' : '[MIC]'}
+                  {recording ? t.stopBtn : t.micBtn}
                 </button>
                 <textarea
                   className="composer-input"
-                  placeholder={`Transmit encrypted message, code, or paste screenshot (Ctrl+V) to //${activeChannel?.slug || 'channel'}...`}
+                  placeholder={t.composerPlaceholder(activeChannel?.slug || 'channel')}
                   value={draftText}
                   onChange={(e) => setDraftText(e.target.value)}
                   onPaste={handleComposerPaste}
@@ -2515,7 +2616,7 @@ export default function App() {
                   style={{ height: 38, padding: '0 16px' }}
                   disabled={sending}
                 >
-                  {sending ? 'ENCRYPTING' : 'SEND ->'}
+                  {sending ? t.encryptingBtn : t.sendBtn}
                 </button>
               </div>
             </form>
@@ -2525,37 +2626,37 @@ export default function App() {
           <aside className="right-rail">
             <div className="rail-block">
               <div className="rail-head">
-                <span>Node Telemetry</span>
+                <span>{t.nodeTelemetryHead}</span>
               </div>
               <table className="spec-table">
                 <tbody>
                   <tr>
-                    <td>VERSION</td>
+                    <td>{t.specVersion}</td>
                     <td>v{nodeStatus?.version}</td>
                   </tr>
                   <tr>
-                    <td>DB_DRIVER</td>
+                    <td>{t.specDbDriver}</td>
                     <td style={{ color: '#4ade80' }}>{nodeStatus?.database_driver}</td>
                   </tr>
                   <tr>
-                    <td>MEDIA_STORE</td>
+                    <td>{t.specMediaStore}</td>
                     <td>{nodeStatus?.media_driver}</td>
                   </tr>
                   <tr>
-                    <td>REPOSITORIES</td>
+                    <td>{t.specRepos}</td>
                     <td>{repos.length}</td>
                   </tr>
                   <tr>
-                    <td>CIPHERTEXTS</td>
+                    <td>{t.specCiphertexts}</td>
                     <td>{nodeStatus?.encrypted_messages ?? 0}</td>
                   </tr>
                   <tr>
-                    <td>HEAP_MEM</td>
+                    <td>{t.specHeapMem}</td>
                     <td>{(nodeStatus?.memory_alloc_mb ?? 0).toFixed(1)} MB</td>
                   </tr>
                   <tr>
-                    <td>OUTBOUND</td>
-                    <td style={{ color: '#facc15' }}>0.0 KB (AIR-GAP)</td>
+                    <td>{t.specOutbound}</td>
+                    <td style={{ color: '#facc15' }}>{t.airGapZeroKb}</td>
                   </tr>
                 </tbody>
               </table>
@@ -2563,7 +2664,7 @@ export default function App() {
 
             <div className="rail-block" style={{ borderBottom: 'none' }}>
               <div className="rail-head">
-                <span>Verified Endpoints ({channelDevices.length})</span>
+                <span>{t.verifiedEndpointsHead(channelDevices.length)}</span>
               </div>
               {channelDevices.map((d) => (
                 <div key={d.id} style={{ marginBottom: 8 }}>
@@ -2585,14 +2686,14 @@ export default function App() {
           <aside className="left-rail">
             <div className="rail-block" style={{ borderBottom: 'none' }}>
               <div className="rail-head">
-                <span>Bare Repositories</span>
+                <span>{t.bareReposHead}</span>
                 <button
                   type="button"
                   className="btn"
                   style={{ padding: '2px 6px', fontSize: 10 }}
                   onClick={() => setNewRepoOpen((v) => !v)}
                 >
-                  + NEW
+                  {t.newBtn}
                 </button>
               </div>
 
@@ -2601,7 +2702,7 @@ export default function App() {
                   <input
                     className="input mono"
                     style={{ marginBottom: 6 }}
-                    placeholder="repo-slug"
+                    placeholder={t.repoSlugPlaceholder}
                     value={newRepoSlug}
                     onChange={(e) => setNewRepoSlug(e.target.value)}
                     required
@@ -2609,12 +2710,12 @@ export default function App() {
                   <input
                     className="input"
                     style={{ marginBottom: 6 }}
-                    placeholder="Description"
+                    placeholder={t.descPlaceholder}
                     value={newRepoDesc}
                     onChange={(e) => setNewRepoDesc(e.target.value)}
                   />
                   <button type="submit" className="btn btn-solid" style={{ width: '100%' }}>
-                    INIT BARE REPO
+                    {t.initBareRepoBtn}
                   </button>
                 </form>
               )}
@@ -2634,7 +2735,7 @@ export default function App() {
                 >
                   <span>{r.slug}.git</span>
                   <span style={{ fontSize: 10, color: '#eab308' }}>
-                    {r.head_commit?.short_sha || 'INIT'}
+                    {r.head_commit?.short_sha || t.initTag}
                   </span>
                 </button>
               ))}
@@ -2644,7 +2745,7 @@ export default function App() {
           <main className="forge-main">
             {!activeRepo ? (
               <div style={{ fontFamily: 'var(--font-mono)', color: '#62626d' }}>
-                No repository selected. Click [+ NEW] on the left rail to initialize a local bare Git repository.
+                {t.noRepoSelected}
               </div>
             ) : (
               <>
@@ -2654,7 +2755,7 @@ export default function App() {
                       repo // {activeRepo.slug}.git
                     </h2>
                     <div style={{ color: '#9e9ea9', fontSize: 12.5, marginTop: 3 }}>
-                      {activeRepo.description || 'Local sovereign bare Git repository'}
+                      {activeRepo.description || t.defaultRepoDesc}
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
@@ -2667,7 +2768,7 @@ export default function App() {
                           setActiveTab('messenger');
                         }}
                       >
-                        OPEN E2EE CHANNEL -&gt;
+                        {t.openE2eeChannelBtn}
                       </button>
                     )}
                     <button
@@ -2675,7 +2776,7 @@ export default function App() {
                       className="btn btn-solid"
                       onClick={() => setForgeSubView('newfile')}
                     >
-                      + COMMIT FILE
+                      {t.plusCommitFileBtn}
                     </button>
                   </div>
                 </div>
@@ -2683,7 +2784,7 @@ export default function App() {
                 {/* Clone URLs */}
                 <div className="clone-strip">
                   <div className="clone-box">
-                    <div className="clone-label">Git Smart HTTP Clone / Push</div>
+                    <div className="clone-label">{t.smartHttpLabel}</div>
                     <div className="clone-cmd">
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         git clone {activeRepo.http_clone_url}
@@ -2694,15 +2795,15 @@ export default function App() {
                         style={{ padding: '2px 7px', fontSize: 10 }}
                         onClick={() => {
                           void navigator.clipboard?.writeText(`git clone ${activeRepo.http_clone_url}`);
-                          setSysNotice('HTTP CLONE COPIED');
+                          setSysNotice(t.statusHttpCopied);
                         }}
                       >
-                        COPY
+                        {t.copyBtn}
                       </button>
                     </div>
                   </div>
                   <div className="clone-box">
-                    <div className="clone-label">Built-In SSH Clone / Push</div>
+                    <div className="clone-label">{t.builtInSshLabel}</div>
                     <div className="clone-cmd">
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         git clone {activeRepo.ssh_clone_url}
@@ -2713,10 +2814,10 @@ export default function App() {
                         style={{ padding: '2px 7px', fontSize: 10 }}
                         onClick={() => {
                           void navigator.clipboard?.writeText(`git clone ${activeRepo.ssh_clone_url}`);
-                          setSysNotice('SSH CLONE COPIED');
+                          setSysNotice(t.statusSshCopied);
                         }}
                       >
-                        COPY
+                        {t.copyBtn}
                       </button>
                     </div>
                   </div>
@@ -2733,7 +2834,7 @@ export default function App() {
                         setSelectedCommit(null);
                       }}
                     >
-                      FILES &amp; TREE
+                      {t.filesAndTreeBtn}
                     </button>
                     <button
                       type="button"
@@ -2743,13 +2844,13 @@ export default function App() {
                         setSelectedCommit(null);
                       }}
                     >
-                      COMMITS ({repoCommits.length})
+                      {t.commitsBtn(repoCommits.length)}
                     </button>
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: '#62626d' }}>
-                      BRANCH:
+                      {t.branchLabel}
                     </span>
                     <select
                       className="input mono"
@@ -2777,7 +2878,7 @@ export default function App() {
                 {forgeSubView === 'newfile' && (
                   <form onSubmit={handleWebDirectCommit} className="code-frame" style={{ marginLeft: 0, padding: 14 }}>
                     <div className="field">
-                      <label>File Path in {activeRepo.slug}.git ({activeRef})</label>
+                      <label>{t.filePathInRepoLabel(activeRepo.slug, activeRef)}</label>
                       <input
                         className="input mono"
                         value={webCommitPath}
@@ -2786,7 +2887,7 @@ export default function App() {
                       />
                     </div>
                     <div className="field">
-                      <label>File Contents</label>
+                      <label>{t.fileContentsLabel}</label>
                       <textarea
                         className="input mono"
                         style={{ minHeight: 200, resize: 'vertical' }}
@@ -2800,11 +2901,11 @@ export default function App() {
                         className="input mono"
                         value={webCommitMsg}
                         onChange={(e) => setWebCommitMsg(e.target.value)}
-                        placeholder="Commit message"
+                        placeholder={t.commitMsgPlaceholder}
                         required
                       />
                       <button type="submit" className="btn btn-solid">
-                        COMMIT TO {activeRef.toUpperCase()} -&gt;
+                        {t.commitToBranchBtn(activeRef)}
                       </button>
                     </div>
                   </form>
@@ -2839,32 +2940,33 @@ export default function App() {
                             className="btn"
                             onClick={() => setViewingBlob(null)}
                           >
-                            BACK TO TREE
+                            {t.backToTreeBtn}
                           </button>
                         </div>
                         {renderMonospaceCodeBlock(viewingBlob.content, false)}
                       </div>
                     ) : treeEntries.length === 0 ? (
                       <div style={{ padding: 20, border: '1px solid var(--line)', fontFamily: 'var(--font-mono)', fontSize: 12, color: '#9e9ea9' }}>
-                        Repository branch <strong>{activeRef}</strong> has no commits yet. Push via{' '}
-                        <code>git push</code>, click <strong>+ COMMIT FILE</strong> above, or use{' '}
-                        <strong>PUSH TO REPO</strong> on any code snippet in Messenger.
+                        {t.emptyBranchHintPrefix} <strong>{activeRef}</strong> {t.emptyBranchHintMiddle}{' '}
+                        <code>git push</code>
+                        {t.emptyBranchHintOr} <strong>{t.plusCommitFileBtn}</strong>{' '}
+                        {t.emptyBranchHintSuffix}
                       </div>
                     ) : (
                       <table className="tree-table">
                         <thead>
                           <tr>
-                            <th>Type</th>
-                            <th>Name</th>
-                            <th>Mode</th>
-                            <th style={{ textAlign: 'right' }}>Size</th>
+                            <th>{t.colType}</th>
+                            <th>{t.colName}</th>
+                            <th>{t.colMode}</th>
+                            <th style={{ textAlign: 'right' }}>{t.colSize}</th>
                           </tr>
                         </thead>
                         <tbody>
                           {treeEntries.map((entry) => (
                             <tr key={entry.path}>
                               <td style={{ width: 64, color: entry.type === 'tree' ? '#facc15' : '#62626d' }}>
-                                {entry.type === 'tree' ? '[DIR]' : '[FILE]'}
+                                {entry.type === 'tree' ? t.dirTag : t.fileTag}
                               </td>
                               <td>
                                 <button
@@ -2896,26 +2998,26 @@ export default function App() {
                         <div className="code-bar">
                           <div>
                             <strong style={{ color: '#facc15' }}>{selectedCommit.short_sha}</strong>{' '}
-                            - {selectedCommit.subject} (by {selectedCommit.author_name})
+                            - {selectedCommit.subject} ({t.byAuthor(selectedCommit.author_name)})
                           </div>
                           <button
                             type="button"
                             className="btn"
                             onClick={() => setSelectedCommit(null)}
                           >
-                            ALL COMMITS
+                            {t.allCommitsBtn}
                           </button>
                         </div>
-                        {renderMonospaceCodeBlock(selectedCommit.patch || '(empty diff)', true)}
+                        {renderMonospaceCodeBlock(selectedCommit.patch || t.emptyDiff, true)}
                       </div>
                     ) : (
                       <table className="tree-table">
                         <thead>
                           <tr>
-                            <th>SHA</th>
-                            <th>Subject</th>
-                            <th>Author</th>
-                            <th style={{ textAlign: 'right' }}>Time</th>
+                            <th>{t.colSha}</th>
+                            <th>{t.colSubject}</th>
+                            <th>{t.colAuthor}</th>
+                            <th style={{ textAlign: 'right' }}>{t.colTime}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -2965,26 +3067,26 @@ export default function App() {
       {activeTab === 'access' && (
         <main className="forge-main" style={{ maxWidth: 920 }}>
           <h2 style={{ fontFamily: 'var(--font-mono)', fontSize: 16, marginBottom: 16 }}>
-            // SECURITY, SSH TRANSPORT &amp; E2EE VAULT
+            {t.securityVaultHeading}
           </h2>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18 }}>
             <div style={{ border: '1px solid var(--line)', background: 'var(--bg-1)', padding: 16 }}>
               <div className="rail-head" style={{ padding: '0 0 10px' }}>
-                <span>Git SSH Public Keys (Port {nodeStatus?.git_ssh_port || 2222})</span>
+                <span>{t.sshKeysHead(nodeStatus?.git_ssh_port || 2222)}</span>
               </div>
               <form onSubmit={handleAddSSHKey} style={{ marginBottom: 14 }}>
                 <div className="field">
-                  <label>Key Label</label>
+                  <label>{t.keyLabel}</label>
                   <input
                     className="input mono"
-                    placeholder="Workstation Ed25519"
+                    placeholder={t.keyLabelPlaceholder}
                     value={newSshTitle}
                     onChange={(e) => setNewSshTitle(e.target.value)}
                   />
                 </div>
                 <div className="field">
-                  <label>OpenSSH Public Key (ssh-ed25519 / ssh-rsa)</label>
+                  <label>{t.publicKeyLabel}</label>
                   <textarea
                     className="input mono"
                     style={{ minHeight: 74 }}
@@ -2995,7 +3097,7 @@ export default function App() {
                   />
                 </div>
                 <button type="submit" className="btn btn-solid">
-                  REGISTER SSH KEY
+                  {t.registerSshBtn}
                 </button>
               </form>
 
@@ -3025,7 +3127,7 @@ export default function App() {
                     className="btn btn-danger"
                     onClick={() => void handleDeleteSSHKey(k.id)}
                   >
-                    REVOKE
+                    {t.revokeBtn}
                   </button>
                 </div>
               ))}
@@ -3034,13 +3136,13 @@ export default function App() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
               <div style={{ border: '1px solid var(--line)', background: 'var(--bg-1)', padding: 16 }}>
                 <div className="rail-head" style={{ padding: '0 0 10px' }}>
-                  <span>Team Invite Tokens</span>
+                  <span>{t.inviteTokensHead}</span>
                 </div>
                 <p style={{ color: '#9e9ea9', fontSize: 12.5, marginBottom: 10 }}>
-                  Generate single/multi-use invite tokens for teammates to join this node.
+                  {t.inviteTokensDesc}
                 </p>
                 <button type="button" className="btn btn-tactical" onClick={handleGenerateInvite}>
-                  GENERATE INVITE TOKEN
+                  {t.generateInviteBtn}
                 </button>
                 {latestInvite && (
                   <div className="mono-box" style={{ marginTop: 10, color: '#4ade80' }}>
@@ -3051,21 +3153,21 @@ export default function App() {
 
               <div style={{ border: '1px solid var(--line)', background: 'var(--bg-1)', padding: 16 }}>
                 <div className="rail-head" style={{ padding: '0 0 10px' }}>
-                  <span>Encrypted E2EE Key Vault Backup</span>
+                  <span>{t.vaultBackupHead}</span>
                 </div>
                 <p style={{ color: '#9e9ea9', fontSize: 12.5, marginBottom: 10 }}>
-                  Export your local device private keys and channel epoch keys encrypted via PBKDF2-SHA256 (210,000 rounds) + AES-256-GCM.
+                  {t.vaultBackupDesc}
                 </p>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input
                     type="password"
                     className="input mono"
-                    placeholder="Vault passphrase (8+ chars)"
+                    placeholder={t.vaultPassPlaceholder}
                     value={backupPass}
                     onChange={(e) => setBackupPass(e.target.value)}
                   />
                   <button type="button" className="btn btn-solid" onClick={() => void handleDownloadBackup()}>
-                    EXPORT
+                    {t.exportBtn}
                   </button>
                 </div>
               </div>
@@ -3078,17 +3180,17 @@ export default function App() {
       <footer className="statusbar">
         <div className="statusbar-group">
           <span style={{ color: '#4ade80' }}>[SYS // {sysNotice}]</span>
-          <span>CIPHER: {CIPHER_SUITE_ID}</span>
+          <span>{t.cipherLabel}: {CIPHER_SUITE_ID}</span>
         </div>
         <div className="statusbar-group">
-          <span>DEVICE_FP: {identity?.fingerprint.slice(0, 16)}</span>
-          <span>SOVEREIGN SELF-HOSTED NODE</span>
+          <span>{t.deviceFpLabel}: {identity?.fingerprint.slice(0, 16)}</span>
+          <span>{t.sovereignNodeFooter}</span>
         </div>
       </footer>
       {renderDesktopModal()}
       {lightboxUrl && (
         <div className="lightbox-backdrop" onClick={() => setLightboxUrl('')}>
-          <img src={lightboxUrl} alt="Decrypted preview" className="lightbox-img" />
+          <img src={lightboxUrl} alt={t.decryptedPreviewAlt} className="lightbox-img" />
         </div>
       )}
     </div>

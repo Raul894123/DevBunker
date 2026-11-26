@@ -88,13 +88,13 @@ docker compose up -d --build
 
 Если вы хотите собрать проект самостоятельно (нужны `Go 1.24+`, `Node.js 20+`, `Python 3` и `Git`):
 
-**Сборка десктопного установщика `DevBunker-Setup-0.6.0.exe` (Windows PowerShell):**
+**Сборка десктопного установщика `DevBunker-Setup-0.6.1.exe` (Windows PowerShell):**
 ```powershell
 git clone https://github.com/Raul894123/DevBunker.git
 cd DevBunker
 .\build-desktop.ps1
 ```
-Готовый установщик появится в папке `dist\DevBunker-Setup-0.6.0.exe`.
+Готовый установщик появится в папке `dist\DevBunker-Setup-0.6.1.exe`.
 
 **Сборка macOS `.dmg` и `.zip` прямо у себя на Mac (Apple Silicon и Intel):**
 ```bash

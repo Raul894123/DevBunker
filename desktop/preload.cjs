@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('devbunkerDesktop', {
   getState: () => ipcRenderer.invoke('desktop:get-state'),
   switchMode: (opts) => ipcRenderer.invoke('desktop:switch-mode', opts),
   setAutoStart: (enabled) => ipcRenderer.invoke('desktop:set-autostart', enabled),
+  setLanguage: (lang) => ipcRenderer.invoke('desktop:set-language', lang),
   openDataDir: () => ipcRenderer.invoke('desktop:open-data-dir'),
   restartLocalServer: () => ipcRenderer.invoke('desktop:restart-local'),
   onWindowState: (callback) => {

@@ -1,3 +1,5 @@
+import type { LangCode } from './i18n';
+
 export interface DesktopState {
   mode: 'local' | 'remote';
   activeUrl: string;
@@ -7,6 +9,7 @@ export interface DesktopState {
   isMaximized: boolean;
   serverRunning: boolean;
   dataDir: string;
+  language: LangCode;
 }
 
 export interface DevBunkerDesktopBridge {
@@ -19,6 +22,7 @@ export interface DevBunkerDesktopBridge {
   getState: () => Promise<DesktopState>;
   switchMode: (opts: { mode: 'local' | 'remote'; remoteUrl?: string }) => Promise<DesktopState>;
   setAutoStart: (enabled: boolean) => Promise<boolean>;
+  setLanguage: (lang: LangCode) => Promise<DesktopState>;
   openDataDir: () => Promise<void>;
   restartLocalServer: () => Promise<DesktopState>;
   onWindowState: (cb: (isMaximized: boolean) => void) => () => void;

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -41,6 +41,19 @@
       }
       .bar-left { display: flex; align-items: center; gap: 8px; font-weight: 700; }
       .sq { width: 8px; height: 8px; background: var(--amber); display: inline-block; }
+      .bar-right { display: flex; align-items: center; gap: 8px; height: 100%; -webkit-app-region: no-drag; }
+      .lang-select {
+        background: var(--bg-2);
+        border: 1px solid var(--line-strong);
+        border-radius: 2px;
+        color: var(--fg-0);
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        font-weight: 600;
+        padding: 3px 6px;
+        cursor: pointer;
+        outline: none;
+      }
       .win-controls { display: flex; height: 100%; -webkit-app-region: no-drag; border-left: 1px solid var(--line); }
       .win-btn {
         width: 44px; height: 100%; background: transparent; border: none; color: var(--fg-1);
@@ -113,16 +126,24 @@
   <body>
     <header class="bar">
       <div class="bar-left"><span class="sq"></span><span>DEVBUNKER DESKTOP // OFFLINE</span></div>
-      <div class="win-controls">
-        <button class="win-btn" id="minBtn" title="Свернуть">_</button>
-        <button class="win-btn" id="maxBtn" title="Развернуть">[ ]</button>
-        <button class="win-btn close" id="closeBtn" title="Свернуть в трей">X</button>
+      <div class="bar-right">
+        <select id="langSelect" class="lang-select" aria-label="Interface Language">
+          <option value="de">DE - Deutsch</option>
+          <option value="en">EN - English</option>
+          <option value="es">ES - Español</option>
+          <option value="ru">RU - Русский</option>
+        </select>
+        <div class="win-controls">
+          <button class="win-btn" id="minBtn" title="Minimize">_</button>
+          <button class="win-btn" id="maxBtn" title="Maximize">[ ]</button>
+          <button class="win-btn close" id="closeBtn" title="Minimize to tray">X</button>
+        </div>
       </div>
     </header>
     <main class="wrap">
       <div class="card">
-        <h1>// NODE UNREACHABLE</h1>
-        <p>Не удалось подключиться к указанному серверу DevBunker. Проверьте, запущен ли удалённый узел, или переключитесь обратно на встроенный локальный сервер.</p>
+        <h1 id="titleEl">// NODE UNREACHABLE</h1>
+        <p id="descEl">Could not connect to the specified DevBunker server. Verify the remote node is running or switch back to the local embedded server.</p>
         <div class="url-box" id="targetUrl">...</div>
         <div class="row">
           <input class="input" id="remoteInput" placeholder="https://bunker.company.com" />
@@ -134,14 +155,78 @@
       </div>
     </main>
     <script>
+      const I18N = {
+        de: {
+          title: '// KNOTEN NICHT ERREICHBAR',
+          desc: 'Verbindung zum angegebenen DevBunker-Server fehlgeschlagen. Pruefen Sie den Remote-Knoten oder wechseln Sie zum lokalen Server.',
+          connect: 'VERBINDEN ->',
+          local: 'ZUM LOKALEN SERVER WECHSELN',
+          min: 'Minimieren',
+          max: 'Maximieren',
+          close: 'In den Hintergrund minimieren',
+        },
+        en: {
+          title: '// NODE UNREACHABLE',
+          desc: 'Could not connect to the specified DevBunker server. Verify the remote node is running or switch back to the local embedded server.',
+          connect: 'CONNECT ->',
+          local: 'SWITCH TO LOCAL EMBEDDED SERVER',
+          min: 'Minimize',
+          max: 'Maximize',
+          close: 'Minimize to tray',
+        },
+        es: {
+          title: '// NODO INACCESIBLE',
+          desc: 'No se pudo conectar al servidor DevBunker indicado. Verifica si el nodo remoto esta activo o vuelve al servidor local integrado.',
+          connect: 'CONECTAR ->',
+          local: 'CAMBIAR A SERVIDOR LOCAL INTEGRADO',
+          min: 'Minimizar',
+          max: 'Maximizar',
+          close: 'Minimizar a la bandeja',
+        },
+        ru: {
+          title: '// УЗЕЛ НЕДОСТУПЕН',
+          desc: 'Не удалось подключиться к указанному серверу DevBunker. Проверьте, запущен ли удалённый узел, или переключитесь обратно на встроенный локальный сервер.',
+          connect: 'ПОДКЛЮЧИТЬ ->',
+          local: 'ПЕРЕКЛЮЧИТЬ НА ЛОКАЛЬНЫЙ СЕРВЕР',
+          min: 'Свернуть',
+          max: 'Развернуть',
+          close: 'Свернуть в трей',
+        },
+      };
+
+      function applyLang(code) {
+        const l = I18N[code] ? code : 'en';
+        const d = I18N[l];
+        document.documentElement.lang = l;
+        document.getElementById('langSelect').value = l;
+        document.getElementById('titleEl').textContent = d.title;
+        document.getElementById('descEl').textContent = d.desc;
+        document.getElementById('retryBtn').textContent = d.connect;
+        document.getElementById('localBtn').textContent = d.local;
+        document.getElementById('minBtn').title = d.min;
+        document.getElementById('maxBtn').title = d.max;
+        document.getElementById('closeBtn').title = d.close;
+      }
+
       const api = window.devbunkerDesktop;
       const targetEl = document.getElementById('targetUrl');
       const inputEl = document.getElementById('remoteInput');
+      const langSel = document.getElementById('langSelect');
+
+      const navLang = (navigator.language || 'en').toLowerCase().slice(0, 2);
+      applyLang(I18N[navLang] ? navLang : 'en');
+
       if (api) {
         api.getState().then((st) => {
           targetEl.textContent = st.activeUrl || st.remoteUrl || 'local';
           inputEl.value = st.remoteUrl || '';
+          if (st.language) applyLang(st.language);
         });
+        langSel.onchange = () => {
+          const next = langSel.value;
+          applyLang(next);
+          if (api.setLanguage) api.setLanguage(next);
+        };
         document.getElementById('minBtn').onclick = () => api.minimize();
         document.getElementById('maxBtn').onclick = () => api.toggleMaximize();
         document.getElementById('closeBtn').onclick = () => api.closeToTray();

@@ -18,6 +18,116 @@ let isQuitting = false;
 let balloonShown = false;
 let activeLocalPort = DEFAULT_PORT;
 
+const DESKTOP_I18N = {
+  de: {
+    statusRemote: (u) => `DevBunker: Remote-Knoten (${u})`,
+    statusRunning: (p) => `DevBunker: Laeuft im Hintergrund (:${p})`,
+    statusStopped: 'DevBunker: Lokaler Server gestoppt',
+    tooltipSuffix: 'Klicken zum Oeffnen',
+    openApp: 'DevBunker oeffnen',
+    copyUrl: 'Server-Adresse kopieren',
+    openDataDir: 'Datenordner oeffnen (DB & Git)',
+    autoStartWin: 'Mit Windows im Hintergrund starten',
+    autoStartMac: 'Bei macOS-Anmeldung im Hintergrund starten',
+    autoStartLinux: 'Beim Systemstart im Hintergrund starten',
+    restartLocal: 'Lokalen Server neustarten',
+    quitStop: 'Vollstaendig beenden (Server stoppen)',
+    balloonTitle: 'DevBunker laeuft im Hintergrund',
+    balloonBody: 'Lokaler Server und Messenger bleiben aktiv. Symbol im Infobereich verfuegbar.',
+    quitMac: 'DevBunker beenden (Server stoppen)',
+    editMenu: 'Bearbeiten',
+    viewMenu: 'Ansicht',
+    windowMenu: 'Fenster',
+  },
+  en: {
+    statusRemote: (u) => `DevBunker: Remote Node (${u})`,
+    statusRunning: (p) => `DevBunker: Running in background (:${p})`,
+    statusStopped: 'DevBunker: Local server stopped',
+    tooltipSuffix: 'Click to open',
+    openApp: 'Open DevBunker',
+    copyUrl: 'Copy server URL',
+    openDataDir: 'Open data folder (DB & Git)',
+    autoStartWin: 'Start with Windows (background)',
+    autoStartMac: 'Launch at macOS login (background)',
+    autoStartLinux: 'Start at login (background)',
+    restartLocal: 'Restart local server',
+    quitStop: 'Quit Completely (Stop Server)',
+    balloonTitle: 'DevBunker is running in the background',
+    balloonBody: 'Local server & messenger remain active in the Windows notification tray.',
+    quitMac: 'Quit DevBunker (Stop Server)',
+    editMenu: 'Edit',
+    viewMenu: 'View',
+    windowMenu: 'Window',
+  },
+  es: {
+    statusRemote: (u) => `DevBunker: Nodo remoto (${u})`,
+    statusRunning: (p) => `DevBunker: Activo en segundo plano (:${p})`,
+    statusStopped: 'DevBunker: Servidor local detenido',
+    tooltipSuffix: 'Clic para abrir',
+    openApp: 'Abrir DevBunker',
+    copyUrl: 'Copiar direccion del servidor',
+    openDataDir: 'Abrir carpeta de datos (BD y Git)',
+    autoStartWin: 'Iniciar con Windows en segundo plano',
+    autoStartMac: 'Iniciar con macOS en segundo plano',
+    autoStartLinux: 'Iniciar con el sistema en segundo plano',
+    restartLocal: 'Reiniciar servidor local',
+    quitStop: 'Salir completamente (Detener servidor)',
+    balloonTitle: 'DevBunker sigue activo en segundo plano',
+    balloonBody: 'El servidor local y la mensajeria siguen activos en la bandeja del sistema.',
+    quitMac: 'Salir de DevBunker (Detener servidor)',
+    editMenu: 'Edicion',
+    viewMenu: 'Ver',
+    windowMenu: 'Ventana',
+  },
+  ru: {
+    statusRemote: (u) => `DevBunker: Удалённый узел (${u})`,
+    statusRunning: (p) => `DevBunker: Работает в фоне (:${p})`,
+    statusStopped: 'DevBunker: Локальный сервер остановлен',
+    tooltipSuffix: 'Нажмите чтобы открыть',
+    openApp: 'Открыть DevBunker',
+    copyUrl: 'Скопировать адрес сервера',
+    openDataDir: 'Открыть папку данных (БД и Git)',
+    autoStartWin: 'Запускать вместе с Windows (в фоне)',
+    autoStartMac: 'Запускать при входе в macOS (в фоне)',
+    autoStartLinux: 'Запускать при входе в систему (в фоне)',
+    restartLocal: 'Перезапустить локальный сервер',
+    quitStop: 'Полностью выйти (Остановить сервер)',
+    balloonTitle: 'DevBunker работает в фоне',
+    balloonBody: 'Локальный сервер и мессенджер активны. Значок доступен в панели фоновых значков справа внизу.',
+    quitMac: 'Полностью выйти (Остановить сервер)',
+    editMenu: 'Правка',
+    viewMenu: 'Вид',
+    windowMenu: 'Окно',
+  },
+};
+
+function normalizeLang(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s.startsWith('de')) return 'de';
+  if (s.startsWith('es')) return 'es';
+  if (s.startsWith('ru')) return 'ru';
+  if (s.startsWith('en')) return 'en';
+  return 'en';
+}
+
+function detectSystemLang() {
+  try {
+    const loc = app.getLocale && app.getLocale();
+    if (loc) return normalizeLang(loc);
+  } catch {
+    // Fallback below
+  }
+  try {
+    return normalizeLang(Intl.DateTimeFormat().resolvedOptions().locale);
+  } catch {
+    return 'en';
+  }
+}
+
+function getDesktopStrings() {
+  return DESKTOP_I18N[normalizeLang(settings.language)] || DESKTOP_I18N.en;
+}
+
 function getSettingsPath() {
   return path.join(app.getPath('userData'), 'desktop-settings.json');
 }
@@ -32,11 +142,16 @@ function loadSettings() {
     localPort: DEFAULT_PORT,
     remoteUrl: '',
     autoStart: false,
+    language: detectSystemLang(),
   };
   try {
     const raw = fs.readFileSync(getSettingsPath(), 'utf8');
     const parsed = JSON.parse(raw);
-    return { ...defaults, ...parsed };
+    return {
+      ...defaults,
+      ...parsed,
+      language: normalizeLang(parsed.language || defaults.language),
+    };
   } catch {
     return defaults;
   }
@@ -220,6 +335,7 @@ function getDesktopState() {
     isMaximized: Boolean(mainWindow && mainWindow.isMaximized()),
     serverRunning: Boolean(serverProc && !serverProc.killed),
     dataDir: getDataDir(),
+    language: normalizeLang(settings.language),
   };
 }
 
@@ -237,18 +353,19 @@ function getTrayIconFile(isRemote) {
   return isRemote ? 'tray-remote.png' : 'tray-active.png';
 }
 
-function getAutoStartLabel() {
+function getAutoStartLabel(strings) {
   if (process.platform === 'darwin') {
-    return 'Запускать при входе в macOS (в фоне)';
+    return strings.autoStartMac;
   }
   if (process.platform === 'win32') {
-    return 'Запускать вместе с Windows (в фоне)';
+    return strings.autoStartWin;
   }
-  return 'Запускать при входе в систему (в фоне)';
+  return strings.autoStartLinux;
 }
 
 function updateTrayState() {
   if (!tray) return;
+  const strings = getDesktopStrings();
   const isRemote = settings.mode === 'remote' && Boolean(settings.remoteUrl);
   const iconFile = getTrayIconFile(isRemote);
   const iconPath = getAssetPath(iconFile);
@@ -257,26 +374,26 @@ function updateTrayState() {
   }
 
   const statusLine = isRemote
-    ? `DevBunker: Удалённый узел (${getActiveUrl()})`
+    ? strings.statusRemote(getActiveUrl())
     : serverProc
-    ? `DevBunker: Работает в фоне (:${activeLocalPort})`
-    : 'DevBunker: Локальный сервер остановлен';
+    ? strings.statusRunning(activeLocalPort)
+    : strings.statusStopped;
 
-  tray.setToolTip(`${statusLine} - Нажмите чтобы открыть`);
+  tray.setToolTip(`${statusLine} - ${strings.tooltipSuffix}`);
 
   const menu = Menu.buildFromTemplate([
     { label: statusLine, enabled: false },
     { type: 'separator' },
     {
-      label: 'Открыть DevBunker',
+      label: strings.openApp,
       click: () => showMainWindow(),
     },
     {
-      label: 'Скопировать адрес сервера',
+      label: strings.copyUrl,
       click: () => clipboard.writeText(getActiveUrl()),
     },
     {
-      label: 'Открыть папку данных (БД и Git)',
+      label: strings.openDataDir,
       click: () => {
         fs.mkdirSync(getDataDir(), { recursive: true });
         void shell.openPath(getDataDir());
@@ -284,7 +401,7 @@ function updateTrayState() {
     },
     { type: 'separator' },
     {
-      label: getAutoStartLabel(),
+      label: getAutoStartLabel(strings),
       type: 'checkbox',
       checked: Boolean(settings.autoStart),
       click: (item) => {
@@ -292,7 +409,7 @@ function updateTrayState() {
       },
     },
     {
-      label: 'Перезапустить локальный сервер',
+      label: strings.restartLocal,
       enabled: settings.mode === 'local',
       click: async () => {
         stopLocalServer();
@@ -302,7 +419,7 @@ function updateTrayState() {
     },
     { type: 'separator' },
     {
-      label: 'Полностью выйти (Остановить сервер)',
+      label: strings.quitStop,
       click: () => {
         isQuitting = true;
         stopLocalServer();
@@ -370,11 +487,12 @@ function createWindow(startHidden) {
     e.preventDefault();
     mainWindow.hide();
     if (tray && process.platform === 'win32' && !balloonShown) {
+      const strings = getDesktopStrings();
       balloonShown = true;
       tray.displayBalloon({
         iconType: 'info',
-        title: 'DevBunker работает в фоне',
-        content: 'Локальный сервер и мессенджер активны. Значок доступен в панели фоновых значков справа внизу.',
+        title: strings.balloonTitle,
+        content: strings.balloonBody,
       });
     }
   });
@@ -413,6 +531,13 @@ function registerIPC() {
   });
   ipcMain.handle('desktop:get-state', () => getDesktopState());
   ipcMain.handle('desktop:set-autostart', (_ev, enabled) => applyAutoStart(enabled));
+  ipcMain.handle('desktop:set-language', (_ev, nextLang) => {
+    settings.language = normalizeLang(nextLang);
+    saveSettings(settings);
+    updateTrayState();
+    setupMacMenu();
+    return getDesktopState();
+  });
   ipcMain.handle('desktop:open-data-dir', () => {
     fs.mkdirSync(getDataDir(), { recursive: true });
     return shell.openPath(getDataDir());
@@ -457,6 +582,7 @@ function registerIPC() {
 
 function setupMacMenu() {
   if (process.platform !== 'darwin') return;
+  const strings = getDesktopStrings();
   const appMenu = Menu.buildFromTemplate([
     {
       label: app.name,
@@ -470,7 +596,7 @@ function setupMacMenu() {
         { role: 'unhide' },
         { type: 'separator' },
         {
-          label: 'Quit DevBunker (Stop Server)',
+          label: strings.quitMac,
           accelerator: 'Cmd+Q',
           click: () => {
             isQuitting = true;
@@ -481,7 +607,7 @@ function setupMacMenu() {
       ],
     },
     {
-      label: 'Edit',
+      label: strings.editMenu,
       submenu: [
         { role: 'undo' },
         { role: 'redo' },
@@ -493,7 +619,7 @@ function setupMacMenu() {
       ],
     },
     {
-      label: 'View',
+      label: strings.viewMenu,
       submenu: [
         { role: 'reload' },
         { role: 'forceReload' },
@@ -502,7 +628,7 @@ function setupMacMenu() {
       ],
     },
     {
-      label: 'Window',
+      label: strings.windowMenu,
       submenu: [
         { role: 'minimize' },
         { role: 'zoom' },
@@ -533,6 +659,9 @@ app.on('before-quit', () => {
 });
 
 app.whenReady().then(async () => {
+  if (!fs.existsSync(getSettingsPath())) {
+    settings.language = detectSystemLang();
+  }
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
     callback(
       permission === 'media' ||

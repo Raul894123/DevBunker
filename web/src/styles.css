@@ -1046,4 +1046,23 @@ input:-webkit-autofill:focus {
   background: #000;
 }
 
+.lang-select {
+  background: var(--bg-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  color: var(--fg-0);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3px 6px;
+  cursor: pointer;
+  outline: none;
+  -webkit-app-region: no-drag;
+}
+
+.lang-select:hover,
+.lang-select:focus {
+  border-color: var(--phosphor);
+}
+
 
