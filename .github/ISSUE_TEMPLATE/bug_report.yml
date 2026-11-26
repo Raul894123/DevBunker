@@ -1,0 +1,37 @@
+name: Bug Report
+description: Report a bug in DevBunker (server, web UI, Git engine, or storage)
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug!
+        **Security note:** If this involves an encryption or authentication vulnerability, please use [Private Vulnerability Reporting](https://github.com/Raul894123/DevBunker/security/advisories/new) instead.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - E2EE Messenger / MLS Crypto
+        - Local Git Engine (HTTP / SSH)
+        - Chat-to-Repo Bridge
+        - Database Layer (SQLite / PostgreSQL)
+        - Media Store (LocalFS / S3)
+        - Web UI / Client
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and steps to reproduce.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment (OS, DB Driver, Team Size)
+      placeholder: "Ubuntu 24.04, PostgreSQL 17, ~120 users"
+    validations:
+      required: true

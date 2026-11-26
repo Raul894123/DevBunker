@@ -1,0 +1,19 @@
+name: Feature Request
+description: Propose a new feature or workflow improvement for DevBunker
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve for your team?
+      placeholder: "When reviewing diffs in chat with a 50-person team, we want to..."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: How should it work while preserving self-hosted autonomy and E2EE?
+    validations:
+      required: true

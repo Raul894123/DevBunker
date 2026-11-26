@@ -1,0 +1,39 @@
+# DevBunker binaries & build artifacts
+/devbunker
+/devbunker.exe
+/bin/
+/dist/
+
+# Local runtime & bunker data (never commit keys, DBs, or repos!)
+/data/
+*.db
+*.db-shm
+*.db-wal
+devbunker.local.toml
+*.pem
+*.key
+
+# Go
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+go.work
+
+# Web / Node / TypeScript
+web/node_modules/
+web/dist/
+web/.vite/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# IDE & OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
