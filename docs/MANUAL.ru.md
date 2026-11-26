@@ -88,13 +88,13 @@ docker compose up -d --build
 
 Если вы хотите собрать проект самостоятельно (нужны `Go 1.24+`, `Node.js 20+`, `Python 3` и `Git`):
 
-**Сборка десктопного установщика `DevBunker-Setup-0.5.0.exe` (Windows PowerShell):**
+**Сборка десктопного установщика `DevBunker-Setup-0.6.0.exe` (Windows PowerShell):**
 ```powershell
 git clone https://github.com/Raul894123/DevBunker.git
 cd DevBunker
 .\build-desktop.ps1
 ```
-Готовый установщик появится в папке `dist\DevBunker-Setup-0.5.0.exe`.
+Готовый установщик появится в папке `dist\DevBunker-Setup-0.6.0.exe`.
 
 **Сборка macOS `.dmg` и `.zip` прямо у себя на Mac (Apple Silicon и Intel):**
 ```bash
@@ -124,7 +124,7 @@ chmod +x build.sh && ./build.sh
 ## 5. Первый вход и создание аккаунта Владельца (Owner)
 
 1. При самом первом открытии `http://localhost:8080` узел увидит, что база ещё пустая, и откроет экран **`INITIALIZE BUNKER`**.
-2. Введите логин (например, `raul`), отображаемое имя и надёжный пароль (минимум 8 символов - на сервере он хешируется алгоритмом `Argon2id`).
+2. Введите логин (например, `alex`), отображаемое имя и надёжный пароль (минимум 8 символов - на сервере он хешируется алгоритмом `Argon2id`).
 3. Нажмите **`PROVISION OWNER & START ->`**.
 4. Что произойдёт автоматически:
    - Ваш аккаунт получит роль **`OWNER`**.

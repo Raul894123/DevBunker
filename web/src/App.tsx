@@ -1833,7 +1833,7 @@ export default function App() {
         )}
         <div className="auth-frame">
           <div className="auth-frame-top">
-            <span>DEVBUNKER // NODE v{nodeStatus?.version || '0.2.0'}</span>
+            <span>DEVBUNKER // NODE v{nodeStatus?.version || '0.6.0'}</span>
             <span style={{ color: '#4ade80' }}>AIR-GAP: {nodeStatus?.air_gapped ? 'ON' : 'OFF'}</span>
           </div>
           <div className="auth-frame-body">
@@ -1874,7 +1874,7 @@ export default function App() {
                   className="input mono"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="raul"
+                  placeholder="alex"
                   required
                 />
               </div>
@@ -1886,7 +1886,7 @@ export default function App() {
                     className="input"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="Raul"
+                    placeholder="Alex"
                   />
                 </div>
               )}

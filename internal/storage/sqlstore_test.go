@@ -37,8 +37,8 @@ func TestSQLiteLifecycleAndEngineSwitchIntegrity(t *testing.T) {
 	now := time.Now().UnixMilli()
 	user := storage.User{
 		ID:           "usr_1",
-		Username:     "raul",
-		DisplayName:  "Raul Founder",
+		Username:     "alex",
+		DisplayName:  "Alex Lead",
 		PasswordHash: pwHash,
 		Role:         "owner",
 		CreatedAt:    now,

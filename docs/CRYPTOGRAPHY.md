@@ -50,7 +50,7 @@ flowchart TD
     R3["Subtree B2"]
     D1["@alex Laptop (Ed25519 + X25519)"]
     D2["@alex Phone"]
-    D3["@katya Workstation"]
+    D3["@elena Workstation"]
     D4["@max Laptop"]
     D5["... up to 500+ devs"]
 

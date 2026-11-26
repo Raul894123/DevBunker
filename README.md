@@ -147,7 +147,7 @@ Deep dive: **[`docs/CRYPTOGRAPHY.md`](docs/CRYPTOGRAPHY.md)**.
 ## Quickstart (Target CLI & Docker)
 
 > [!TIP]
-> **Project Status:** **v0.5.0** is live! Adds **macOS Desktop Installers (Apple Silicon `arm64` & Intel `x64` `.dmg` + `./build-macos.sh`) & Multi-Page GitHub Wiki** on top of **End-to-End Encrypted Voice Notes (live waveform + 1x/1.5x/2x player), Photos/Screenshots (Ctrl+V paste + local EXIF stripping + zoom), Video Streaming, and Pluggable `LocalFS` <-> `S3/MinIO` SigV4 Chunk Store**.
+> **Project Status:** **v0.6.0** is live! Adds **macOS Desktop Installers (Apple Silicon `arm64` & Intel `x64` `.dmg` + `./build-macos.sh`) & Multi-Page GitHub Wiki** on top of **End-to-End Encrypted Voice Notes (live waveform + 1x/1.5x/2x player), Photos/Screenshots (Ctrl+V paste + local EXIF stripping + zoom), Video Streaming, and Pluggable `LocalFS` <-> `S3/MinIO` SigV4 Chunk Store**.
 
 ### Option 1: Install DevBunker Desktop (Recommended)
 1. Download the native installer for your OS from **[GitHub Releases](https://github.com/Raul894123/DevBunker/releases)**:

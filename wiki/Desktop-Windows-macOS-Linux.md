@@ -19,7 +19,7 @@ git clone https://github.com/Raul894123/DevBunker.git
 cd DevBunker
 .\build-desktop.ps1
 ```
-Output: `dist\DevBunker-Setup-0.5.0.exe`.
+Output: `dist\DevBunker-Setup-0.6.0.exe`.
 
 ---
 

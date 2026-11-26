@@ -2,7 +2,7 @@
 $ErrorActionPreference = "Stop"
 
 $repoRoot = $PSScriptRoot
-$env:PATH = "C:\Users\Катя\AppData\Local\Programs\go\bin;C:\Users\Катя\AppData\Local\Programs\nodejs;C:\Users\Катя\AppData\Local\Programs\Python\Python312;$env:PATH"
+$env:PATH = "$env:LOCALAPPDATA\Programs\go\bin;$env:LOCALAPPDATA\Programs\nodejs;$env:LOCALAPPDATA\Programs\Python\Python312;$env:PATH"
 
 Write-Host "[1/6] Building embedded React/TypeScript web UI..."
 Push-Location -LiteralPath "$repoRoot\web"
@@ -68,7 +68,7 @@ if (Test-Path -LiteralPath "$repoRoot\desktop\package-lock.json") {
 Copy-Item -Path "$repoRoot\desktop\assets\*" -Destination "$stageRoot\desktop\assets" -Recurse -Force
 cmd /c mklink /J "`"$stageRoot\desktop\node_modules`"" "`"$repoRoot\desktop\node_modules`"" | Out-Null
 
-Write-Host "[6/6] Packaging Windows NSIS installer (DevBunker-Setup-0.5.0.exe)..."
+Write-Host "[6/6] Packaging Windows NSIS installer (DevBunker-Setup-0.6.0.exe)..."
 $oldTemp = $env:TEMP
 $oldTmp = $env:TMP
 try {
@@ -90,8 +90,8 @@ try {
     if (-not $setupExe) {
         throw "NSIS installer was not created in $stageDist"
     }
-    $finalInstaller = "$repoRoot\dist\DevBunker-Setup-0.5.0.exe"
-    foreach ($oldVer in @("0.3.0", "0.4.0")) {
+    $finalInstaller = "$repoRoot\dist\DevBunker-Setup-0.6.0.exe"
+    foreach ($oldVer in @("0.3.0", "0.4.0", "0.5.0")) {
         $oldInstaller = "$repoRoot\dist\DevBunker-Setup-$oldVer.exe"
         if (Test-Path -LiteralPath $oldInstaller) {
             Remove-Item -LiteralPath $oldInstaller -Force -ErrorAction SilentlyContinue

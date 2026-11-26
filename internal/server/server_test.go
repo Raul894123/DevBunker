@@ -68,8 +68,8 @@ func TestFullOnboardingE2EEAndGitForgeFlow(t *testing.T) {
 
 	password := "super-secret-pass-123"
 	regBody, _ := json.Marshal(map[string]any{
-		"username":         "raul",
-		"display_name":     "Raul",
+		"username":         "alex",
+		"display_name":     "Alex",
 		"password":         password,
 		"device_id":        "dev_owner_1",
 		"identity_pub_key": "PUB_ID_OWNER",
@@ -127,7 +127,7 @@ func TestFullOnboardingE2EEAndGitForgeFlow(t *testing.T) {
 	// 3. Verify real `git clone` and `git push` over Smart HTTP!
 	if _, lookErr := exec.LookPath("git"); lookErr == nil {
 		parsedURL, _ := url.Parse(ts.URL)
-		authedCloneURL := fmt.Sprintf("http://raul:%s@%s/git/engine-x.git", url.PathEscape(password), parsedURL.Host)
+		authedCloneURL := fmt.Sprintf("http://alex:%s@%s/git/engine-x.git", url.PathEscape(password), parsedURL.Host)
 		workClone := filepath.Join(tmp, "work-clone")
 
 		cloneCmd := exec.Command("git", "clone", authedCloneURL, workClone)
@@ -143,8 +143,8 @@ func TestFullOnboardingE2EEAndGitForgeFlow(t *testing.T) {
 		// Commit a second file via standard git CLI and git push back to DevBunker!
 		_ = os.WriteFile(filepath.Join(workClone, "README.md"), []byte("# Engine X\n"), 0o644)
 		for _, args := range [][]string{
-			{"config", "user.name", "Raul"},
-			{"config", "user.email", "raul@devbunker.local"},
+			{"config", "user.name", "Alex"},
+			{"config", "user.email", "alex@devbunker.local"},
 			{"add", "README.md"},
 			{"commit", "-m", "docs: add readme from terminal"},
 			{"push", "origin", "main"},
@@ -176,7 +176,7 @@ func TestFullOnboardingE2EEAndGitForgeFlow(t *testing.T) {
 	// 4. Register an Ed25519 SSH public key
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
 	sshPub, _ := ssh.NewPublicKey(pub)
-	pubLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub))) + " raul@workstation"
+	pubLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub))) + " alex@workstation"
 	sshBody, _ := json.Marshal(map[string]string{
 		"title":      "Main Laptop",
 		"public_key": pubLine,
