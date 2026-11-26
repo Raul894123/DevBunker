@@ -1,0 +1,41 @@
+# DevBunker Self-Hosted Node Configuration
+# Zero telemetry - Zero cloud dependencies - 100% under your control
+
+[server]
+host = "0.0.0.0"
+http_port = 8080
+domain = "localhost"
+data_dir = "./data"
+air_gapped = true
+
+[git]
+enabled = true
+repos_dir = "./data/repos"
+ssh_enabled = true
+ssh_port = 2222
+ssh_host_key = "./data/ssh/devbunker_ed25519"
+
+[database]
+# Instant switch: "sqlite" (2-50 devs) or "postgres" (50-500+ devs)
+driver = "sqlite"
+sqlite_path = "./data/devbunker.db"
+postgres_dsn = "postgres://devbunker:secret@127.0.0.1:5432/devbunker?sslmode=disable"
+max_open_conns = 25
+
+[media]
+# Instant switch: "local" or "s3"
+driver = "local"
+local_dir = "./data/blobs"
+max_attachment_mb = 512
+chunk_size_mb = 4
+
+[media.s3]
+endpoint = "https://minio.internal.lan:9000"
+bucket = "devbunker-e2ee-blobs"
+region = "us-east-1"
+
+[security]
+default_cipher_suite = "MLS_128_X25519_AES256GCM_SHA256_Ed25519"
+# First registered user becomes owner; subsequent users need an invite in "invite_only" mode
+registration_mode = "invite_only"
+token_secret_path = "./data/auth.secret"

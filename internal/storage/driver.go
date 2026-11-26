@@ -80,6 +80,28 @@ type EncryptedMessage struct {
 	CreatedAt          int64  `json:"created_at"`
 }
 
+type Repository struct {
+	ID              string `json:"id"`
+	Slug            string `json:"slug"`
+	Description     string `json:"description"`
+	DefaultBranch   string `json:"default_branch"`
+	LinkedChannelID string `json:"linked_channel_id"`
+	IsPrivate       bool   `json:"is_private"`
+	CreatedBy       string `json:"created_by"`
+	CreatedAt       int64  `json:"created_at"`
+	UpdatedAt       int64  `json:"updated_at"`
+}
+
+type SSHKey struct {
+	ID          string `json:"id"`
+	UserID      string `json:"user_id"`
+	Username    string `json:"username,omitempty"`
+	Title       string `json:"title"`
+	PublicKey   string `json:"public_key"`
+	Fingerprint string `json:"fingerprint"`
+	CreatedAt   int64  `json:"created_at"`
+}
+
 // Snapshot holds a full database export for lossless SQLite <-> PostgreSQL switching.
 type Snapshot struct {
 	Version          int                `json:"version"`
@@ -92,6 +114,8 @@ type Snapshot struct {
 	ChannelMembers   []ChannelMemberRow `json:"channel_members"`
 	WrappedEpochKeys []WrappedEpochKey  `json:"wrapped_epoch_keys"`
 	Messages         []EncryptedMessage `json:"messages"`
+	Repositories     []Repository       `json:"repositories"`
+	SSHKeys          []SSHKey           `json:"ssh_keys"`
 	CiphertextSHA256 string             `json:"ciphertext_sha256"`
 }
 
@@ -141,6 +165,17 @@ type Store interface {
 	AppendEncryptedMessage(ctx context.Context, msg EncryptedMessage) (*EncryptedMessage, error)
 	ListEncryptedMessages(ctx context.Context, channelID string, sinceSeq int64, limit int) ([]EncryptedMessage, error)
 	CountAllMessages(ctx context.Context) (int64, error)
+
+	// Git Repositories & SSH Keys (Phase 2)
+	CreateRepository(ctx context.Context, repo Repository) error
+	GetRepositoryBySlug(ctx context.Context, slug string) (*Repository, error)
+	ListRepositories(ctx context.Context) ([]Repository, error)
+	TouchRepositoryUpdated(ctx context.Context, slug string, updatedAt int64) error
+
+	CreateSSHKey(ctx context.Context, key SSHKey) error
+	ListSSHKeysByUser(ctx context.Context, userID string) ([]SSHKey, error)
+	GetSSHKeyByFingerprint(ctx context.Context, fingerprint string) (*SSHKey, error)
+	DeleteSSHKey(ctx context.Context, id, userID string) error
 
 	// Engine Switcher (SQLite <-> PostgreSQL)
 	ExportSnapshot(ctx context.Context) (*Snapshot, error)

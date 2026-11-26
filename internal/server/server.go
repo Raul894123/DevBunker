@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"github.com/Raul894123/DevBunker/internal/auth"
 	"github.com/Raul894123/DevBunker/internal/chat"
 	"github.com/Raul894123/DevBunker/internal/config"
+	"github.com/Raul894123/DevBunker/internal/git"
 	"github.com/Raul894123/DevBunker/internal/storage"
 )
 
@@ -30,21 +32,45 @@ const claimsKey contextKey = "claims"
 type Server struct {
 	cfg       config.Config
 	store     storage.Store
+	forge     *git.Forge
 	tokens    *auth.TokenManager
 	hub       *chat.Hub
 	webFS     fs.FS
 	startedAt time.Time
 }
 
-func New(cfg config.Config, store storage.Store, tokens *auth.TokenManager, webFS fs.FS) *Server {
-	return &Server{
+func New(cfg config.Config, store storage.Store, forge *git.Forge, tokens *auth.TokenManager, webFS fs.FS) *Server {
+	s := &Server{
 		cfg:       cfg,
 		store:     store,
+		forge:     forge,
 		tokens:    tokens,
 		hub:       chat.NewHub(),
 		webFS:     webFS,
 		startedAt: time.Now(),
 	}
+	if forge != nil {
+		forge.OnPush = s.handleForgePushEvent
+	}
+	return s
+}
+
+func (s *Server) handleForgePushEvent(ev git.PushNotification) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	now := time.Now().UnixMilli()
+	_ = s.store.TouchRepositoryUpdated(ctx, ev.RepoSlug, now)
+
+	var linkedChannel string
+	if repo, err := s.store.GetRepositoryBySlug(ctx, ev.RepoSlug); err == nil {
+		linkedChannel = repo.LinkedChannelID
+	}
+	s.hub.BroadcastAll(chat.Event{
+		Type:    "repo.pushed",
+		Channel: linkedChannel,
+		Payload: ev,
+	})
 }
 
 func (s *Server) Handler() http.Handler {
@@ -55,12 +81,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/register", s.handleRegister)
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 
-	// Authenticated REST endpoints
+	// Authenticated User & Invite endpoints
 	mux.HandleFunc("GET /api/v1/me", s.withAuth(s.handleMe))
 	mux.HandleFunc("GET /api/v1/users", s.withAuth(s.handleListUsers))
 	mux.HandleFunc("POST /api/v1/invites", s.withAuth(s.handleCreateInvite))
 	mux.HandleFunc("GET /api/v1/invites", s.withAuth(s.handleListInvites))
 
+	// E2EE Channels & Messages
 	mux.HandleFunc("GET /api/v1/channels", s.withAuth(s.handleListChannels))
 	mux.HandleFunc("POST /api/v1/channels", s.withAuth(s.handleCreateChannel))
 	mux.HandleFunc("GET /api/v1/channels/{id}/devices", s.withAuth(s.handleListChannelDevices))
@@ -69,13 +96,41 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/channels/{id}/messages", s.withAuth(s.handleListMessages))
 	mux.HandleFunc("POST /api/v1/channels/{id}/messages", s.withAuth(s.handlePostMessage))
 
+	// Local Git Forge & Chat-to-Repo Bridge (Phase 2)
+	mux.HandleFunc("GET /api/v1/repos", s.withAuth(s.handleListRepos))
+	mux.HandleFunc("POST /api/v1/repos", s.withAuth(s.handleCreateRepo))
+	mux.HandleFunc("GET /api/v1/repos/{slug}/branches", s.withAuth(s.handleRepoBranches))
+	mux.HandleFunc("GET /api/v1/repos/{slug}/tree", s.withAuth(s.handleRepoTree))
+	mux.HandleFunc("GET /api/v1/repos/{slug}/blob", s.withAuth(s.handleRepoBlob))
+	mux.HandleFunc("GET /api/v1/repos/{slug}/commits", s.withAuth(s.handleRepoCommits))
+	mux.HandleFunc("GET /api/v1/repos/{slug}/commits/{sha}", s.withAuth(s.handleRepoCommitDetail))
+	mux.HandleFunc("POST /api/v1/repos/{slug}/chat-commit", s.withAuth(s.handleChatCommit))
+
+	// SSH Public Keys Management
+	mux.HandleFunc("GET /api/v1/ssh-keys", s.withAuth(s.handleListSSHKeys))
+	mux.HandleFunc("POST /api/v1/ssh-keys", s.withAuth(s.handleCreateSSHKey))
+	mux.HandleFunc("DELETE /api/v1/ssh-keys/{id}", s.withAuth(s.handleDeleteSSHKey))
+
 	// Real-time WebSocket E2EE relay
 	mux.HandleFunc("GET /api/v1/ws", s.handleWebSocket)
 
-	// Embedded Web UI (SPA fallback)
-	mux.Handle("/", s.spaHandler())
+	// Git Smart HTTP transport (/git/<slug>.git/...) + Embedded Web UI fallback
+	mux.HandleFunc("/git/", s.handleGitHTTP)
+	mux.Handle("/", s.rootDispatcher())
 
 	return s.securityHeaders(mux)
+}
+
+func (s *Server) rootDispatcher() http.Handler {
+	spa := s.spaHandler()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Also support root-level /<slug>.git/info/refs, /<slug>.git/git-upload-pack, /<slug>.git/git-receive-pack
+		if strings.Contains(r.URL.Path, ".git/") {
+			s.handleGitHTTP(w, r)
+			return
+		}
+		spa.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
@@ -121,19 +176,24 @@ func (s *Server) handleNodeStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msgCount, _ := s.store.CountAllMessages(ctx)
+	repos, _ := s.store.ListRepositories(ctx)
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":                 "DevBunker",
-		"version":              "0.1.0-mvp",
+		"version":              "0.2.0",
 		"initialized":          userCount > 0,
 		"user_count":           userCount,
+		"repo_count":           len(repos),
 		"encrypted_messages":   msgCount,
 		"active_ws_sessions":   s.hub.ActiveConnections(),
 		"online_user_ids":      s.hub.OnlineUserIDs(),
 		"database_driver":      s.store.DriverName(),
 		"media_driver":         s.cfg.Media.Driver,
+		"git_enabled":          s.cfg.Git.Enabled,
+		"git_ssh_enabled":      s.cfg.Git.SSHEnabled,
+		"git_ssh_port":         s.cfg.Git.SSHPort,
 		"air_gapped":           s.cfg.Server.AirGapped,
 		"registration_mode":    s.cfg.Security.RegistrationMode,
 		"default_cipher_suite": s.cfg.Security.DefaultCipherSuite,
@@ -178,7 +238,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		req.DisplayName = req.Username
 	}
 	if strings.TrimSpace(req.DeviceLabel) == "" {
-		req.DeviceLabel = "Primary Browser"
+		req.DeviceLabel = "Workstation"
 	}
 
 	ctx := r.Context()
@@ -250,17 +310,16 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Bootstrap default workspace channels when first owner initializes the bunker,
-	// or auto-join default channels for newly invited teammates.
 	if isFirstOwner {
 		defaults := []struct {
 			slug  string
 			topic string
 			kind  string
 		}{
-			{"general", "Encrypted team headquarters & daily standups", "team"},
-			{"code-drops", "Code snippets, patches & unified diffs ready for Git", "repo"},
+			{"general", "Encrypted engineering operations & daily sync", "team"},
+			{"core-repo", "Code patches, diffs & direct commits to core-repo.git", "repo"},
 		}
+		var repoChannelID string
 		for _, d := range defaults {
 			chID, _ := auth.GenerateRandomCode(10)
 			ch := storage.Channel{
@@ -275,6 +334,25 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 			}
 			_ = s.store.CreateChannel(ctx, ch)
 			_ = s.store.AddChannelMember(ctx, ch.ID, user.ID, now)
+			if d.slug == "core-repo" {
+				repoChannelID = chID
+			}
+		}
+		// Also bootstrap a ready-to-use default bare Git repository "core-repo"
+		if s.forge != nil {
+			repoID, _ := auth.GenerateRandomCode(10)
+			_ = s.forge.InitBare(ctx, "core-repo", "main")
+			_ = s.store.CreateRepository(ctx, storage.Repository{
+				ID:              repoID,
+				Slug:            "core-repo",
+				Description:     "Primary team Git repository linked to #core-repo",
+				DefaultBranch:   "main",
+				LinkedChannelID: repoChannelID,
+				IsPrivate:       true,
+				CreatedBy:       user.ID,
+				CreatedAt:       now,
+				UpdatedAt:       now,
+			})
 		}
 	} else {
 		allCh, _ := s.store.ListAllChannels(ctx)
@@ -330,7 +408,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(req.DeviceLabel) == "" {
-		req.DeviceLabel = "Browser Session"
+		req.DeviceLabel = "Workstation"
 	}
 
 	dev := storage.Device{
@@ -477,7 +555,6 @@ func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Add all existing bunker teammates so the team can collaborate immediately
 	users, _ := s.store.ListUsers(ctx)
 	memberIDs := make([]string, 0, len(users))
 	for _, u := range users {
@@ -638,6 +715,457 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, stored)
 }
 
+// --- Phase 2: Local Git Forge & Chat-to-Repo Handlers ---
+
+type repoResponse struct {
+	storage.Repository
+	HTTPCloneURL string           `json:"http_clone_url"`
+	SSHCloneURL  string           `json:"ssh_clone_url"`
+	Branches     []git.BranchInfo `json:"branches"`
+	HeadCommit   *git.CommitInfo  `json:"head_commit,omitempty"`
+}
+
+func (s *Server) enrichRepo(ctx context.Context, r *http.Request, repo storage.Repository) repoResponse {
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	hostOnly := r.Host
+	if idx := strings.IndexByte(hostOnly, ':'); idx > 0 {
+		hostOnly = hostOnly[:idx]
+	}
+	if hostOnly == "" {
+		hostOnly = s.cfg.Server.Domain
+	}
+
+	out := repoResponse{
+		Repository:   repo,
+		HTTPCloneURL: fmt.Sprintf("%s://%s/git/%s.git", scheme, r.Host, repo.Slug),
+		SSHCloneURL:  fmt.Sprintf("ssh://git@%s:%d/%s.git", hostOnly, s.cfg.Git.SSHPort, repo.Slug),
+		Branches:     []git.BranchInfo{},
+	}
+
+	if s.forge != nil {
+		// Ensure bare dir exists on disk even after DB switch
+		if p, err := s.forge.RepoPath(repo.Slug); err == nil {
+			_ = p
+		}
+		branches, _ := s.forge.ListBranches(ctx, repo.Slug)
+		if branches != nil {
+			out.Branches = branches
+		}
+		commits, _ := s.forge.ListCommits(ctx, repo.Slug, repo.DefaultBranch, 1)
+		if len(commits) == 0 && len(branches) > 0 {
+			commits, _ = s.forge.ListCommits(ctx, repo.Slug, branches[0].Name, 1)
+		}
+		if len(commits) > 0 {
+			out.HeadCommit = &commits[0]
+		}
+	}
+	return out
+}
+
+func (s *Server) handleListRepos(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	repos, err := s.store.ListRepositories(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	enriched := make([]repoResponse, 0, len(repos))
+	for _, repo := range repos {
+		enriched = append(enriched, s.enrichRepo(ctx, r, repo))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"repositories": enriched})
+}
+
+func (s *Server) handleCreateRepo(w http.ResponseWriter, r *http.Request) {
+	if s.forge == nil {
+		writeError(w, http.StatusServiceUnavailable, "git engine is disabled")
+		return
+	}
+	claims := getClaims(r)
+	var req struct {
+		Slug            string `json:"slug"`
+		Description     string `json:"description"`
+		DefaultBranch   string `json:"default_branch"`
+		LinkedChannelID string `json:"linked_channel_id"`
+		IsPrivate       *bool  `json:"is_private"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	req.Slug = strings.ToLower(strings.TrimSpace(req.Slug))
+	if !validSlugRe.MatchString(req.Slug) {
+		writeError(w, http.StatusBadRequest, "repository slug must be 2-39 lowercase alphanumeric, '-' or '_'")
+		return
+	}
+	if strings.TrimSpace(req.DefaultBranch) == "" {
+		req.DefaultBranch = "main"
+	}
+	isPriv := true
+	if req.IsPrivate != nil {
+		isPriv = *req.IsPrivate
+	}
+
+	ctx := r.Context()
+	now := time.Now().UnixMilli()
+
+	// Auto-create or link E2EE channel if none specified
+	linkedCh := strings.TrimSpace(req.LinkedChannelID)
+	if linkedCh == "" {
+		if existingCh, err := s.store.GetChannelBySlug(ctx, req.Slug); err == nil {
+			linkedCh = existingCh.ID
+		} else {
+			chID, _ := auth.GenerateRandomCode(10)
+			ch := storage.Channel{
+				ID:           chID,
+				Slug:         req.Slug,
+				Topic:        fmt.Sprintf("Linked E2EE channel for %s.git", req.Slug),
+				Kind:         "repo",
+				CurrentEpoch: 1,
+				CipherSuite:  s.cfg.Security.DefaultCipherSuite,
+				CreatedBy:    claims.UserID,
+				CreatedAt:    now,
+			}
+			if err := s.store.CreateChannel(ctx, ch); err == nil {
+				linkedCh = ch.ID
+				users, _ := s.store.ListUsers(ctx)
+				memberIDs := make([]string, 0, len(users))
+				for _, u := range users {
+					_ = s.store.AddChannelMember(ctx, ch.ID, u.ID, now)
+					memberIDs = append(memberIDs, u.ID)
+				}
+				s.hub.BroadcastUsers(memberIDs, chat.Event{
+					Type:    "channel.new",
+					Channel: ch.ID,
+					Payload: ch,
+				})
+			}
+		}
+	}
+
+	repoID, _ := auth.GenerateRandomCode(10)
+	repo := storage.Repository{
+		ID:              repoID,
+		Slug:            req.Slug,
+		Description:     strings.TrimSpace(req.Description),
+		DefaultBranch:   req.DefaultBranch,
+		LinkedChannelID: linkedCh,
+		IsPrivate:       isPriv,
+		CreatedBy:       claims.UserID,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	if err := s.store.CreateRepository(ctx, repo); err != nil {
+		if errors.Is(err, storage.ErrAlreadyExists) {
+			writeError(w, http.StatusConflict, "repository slug already exists")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := s.forge.InitBare(ctx, repo.Slug, repo.DefaultBranch); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	enriched := s.enrichRepo(ctx, r, repo)
+	s.hub.BroadcastAll(chat.Event{
+		Type:    "repo.created",
+		Channel: repo.LinkedChannelID,
+		Payload: enriched,
+	})
+	writeJSON(w, http.StatusCreated, enriched)
+}
+
+func (s *Server) handleRepoBranches(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if _, err := s.store.GetRepositoryBySlug(r.Context(), slug); err != nil {
+		writeError(w, http.StatusNotFound, "repository not found")
+		return
+	}
+	branches, err := s.forge.ListBranches(r.Context(), slug)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"branches": branches})
+}
+
+func (s *Server) handleRepoTree(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	repo, err := s.store.GetRepositoryBySlug(r.Context(), slug)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "repository not found")
+		return
+	}
+	ref := r.URL.Query().Get("ref")
+	if ref == "" {
+		ref = repo.DefaultBranch
+	}
+	subPath := r.URL.Query().Get("path")
+	entries, err := s.forge.ListTree(r.Context(), slug, ref, subPath)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ref":     ref,
+		"path":    subPath,
+		"entries": entries,
+	})
+}
+
+func (s *Server) handleRepoBlob(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	repo, err := s.store.GetRepositoryBySlug(r.Context(), slug)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "repository not found")
+		return
+	}
+	ref := r.URL.Query().Get("ref")
+	if ref == "" {
+		ref = repo.DefaultBranch
+	}
+	filePath := r.URL.Query().Get("path")
+	content, err := s.forge.ReadBlob(r.Context(), slug, ref, filePath)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ref":     ref,
+		"path":    filePath,
+		"content": content,
+	})
+}
+
+func (s *Server) handleRepoCommits(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	repo, err := s.store.GetRepositoryBySlug(r.Context(), slug)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "repository not found")
+		return
+	}
+	ref := r.URL.Query().Get("ref")
+	if ref == "" {
+		ref = repo.DefaultBranch
+	}
+	commits, err := s.forge.ListCommits(r.Context(), slug, ref, 50)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"commits": commits})
+}
+
+func (s *Server) handleRepoCommitDetail(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	sha := r.PathValue("sha")
+	if _, err := s.store.GetRepositoryBySlug(r.Context(), slug); err != nil {
+		writeError(w, http.StatusNotFound, "repository not found")
+		return
+	}
+	detail, err := s.forge.GetCommitDetail(r.Context(), slug, sha)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "commit not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) handleChatCommit(w http.ResponseWriter, r *http.Request) {
+	if s.forge == nil {
+		writeError(w, http.StatusServiceUnavailable, "git engine disabled")
+		return
+	}
+	claims := getClaims(r)
+	slug := r.PathValue("slug")
+	ctx := r.Context()
+
+	repo, err := s.store.GetRepositoryBySlug(ctx, slug)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "repository not found")
+		return
+	}
+
+	var req struct {
+		Branch   string `json:"branch"`
+		FilePath string `json:"file_path"`
+		Content  string `json:"content"`
+		Mode     string `json:"mode"` // "file" or "patch"
+		Message  string `json:"message"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if strings.TrimSpace(req.Content) == "" {
+		writeError(w, http.StatusBadRequest, "code content cannot be empty")
+		return
+	}
+	if req.Branch == "" {
+		req.Branch = repo.DefaultBranch
+	}
+	if req.Mode != "patch" {
+		req.Mode = "file"
+		if strings.TrimSpace(req.FilePath) == "" {
+			writeError(w, http.StatusBadRequest, "target file_path is required")
+			return
+		}
+	}
+
+	// Ensure bare directory is initialized if migrating from existing DB
+	if repoPath, err := s.forge.RepoPath(repo.Slug); err == nil {
+		if _, statErr := s.forge.ListBranches(ctx, repo.Slug); statErr != nil {
+			_ = s.forge.InitBare(ctx, repo.Slug, repo.DefaultBranch)
+		}
+		_ = repoPath
+	}
+
+	commitInfo, err := s.forge.CommitDirect(ctx, git.DirectCommitRequest{
+		RepoSlug:    repo.Slug,
+		Branch:      req.Branch,
+		FilePath:    req.FilePath,
+		Content:     req.Content,
+		Mode:        req.Mode,
+		Message:     req.Message,
+		AuthorName:  claims.Username,
+		AuthorEmail: claims.Username + "@devbunker.local",
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"repo_slug": repo.Slug,
+		"branch":    req.Branch,
+		"commit":    commitInfo,
+	})
+}
+
+// --- SSH Public Keys Endpoints ---
+
+func (s *Server) handleListSSHKeys(w http.ResponseWriter, r *http.Request) {
+	claims := getClaims(r)
+	keys, err := s.store.ListSSHKeysByUser(r.Context(), claims.UserID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ssh_keys": keys})
+}
+
+func (s *Server) handleCreateSSHKey(w http.ResponseWriter, r *http.Request) {
+	claims := getClaims(r)
+	var req struct {
+		Title     string `json:"title"`
+		PublicKey string `json:"public_key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	normalized, fp, err := git.ParseAuthorizedPublicKey(req.PublicKey)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = "Workstation Key"
+	}
+	id, _ := auth.GenerateRandomCode(9)
+	key := storage.SSHKey{
+		ID:          id,
+		UserID:      claims.UserID,
+		Title:       title,
+		PublicKey:   normalized,
+		Fingerprint: fp,
+		CreatedAt:   time.Now().UnixMilli(),
+	}
+	if err := s.store.CreateSSHKey(r.Context(), key); err != nil {
+		if errors.Is(err, storage.ErrAlreadyExists) {
+			writeError(w, http.StatusConflict, "this SSH public key is already registered")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, key)
+}
+
+func (s *Server) handleDeleteSSHKey(w http.ResponseWriter, r *http.Request) {
+	claims := getClaims(r)
+	id := r.PathValue("id")
+	if err := s.store.DeleteSSHKey(r.Context(), id, claims.UserID); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+}
+
+// --- Git Smart HTTP Endpoint (/git/<slug>.git/...) ---
+
+func (s *Server) handleGitHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.forge == nil || !s.cfg.Git.Enabled {
+		http.Error(w, "Git engine is disabled", http.StatusNotFound)
+		return
+	}
+
+	trimmed := strings.TrimPrefix(r.URL.Path, "/")
+	trimmed = strings.TrimPrefix(trimmed, "git/")
+	gitIdx := strings.Index(trimmed, ".git/")
+	if gitIdx <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	slug := strings.ToLower(trimmed[:gitIdx])
+	subPath := trimmed[gitIdx+5:]
+
+	ctx := r.Context()
+	repo, err := s.store.GetRepositoryBySlug(ctx, slug)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	isPush := subPath == "git-receive-pack" || r.URL.Query().Get("service") == "git-receive-pack"
+	needAuth := isPush || repo.IsPrivate
+
+	pushedBy := "anonymous"
+	if needAuth {
+		username, secret, ok := r.BasicAuth()
+		if !ok {
+			w.Header().Set("WWW-Authenticate", `Basic realm="DevBunker Git"`)
+			http.Error(w, "Authentication required", http.StatusUnauthorized)
+			return
+		}
+		if claims, err := s.tokens.Verify(secret); err == nil {
+			pushedBy = claims.Username
+		} else {
+			user, err := s.store.GetUserByUsername(ctx, username)
+			if err != nil {
+				w.Header().Set("WWW-Authenticate", `Basic realm="DevBunker Git"`)
+				http.Error(w, "Invalid credentials", http.StatusUnauthorized)
+				return
+			}
+			validPw, err := auth.VerifyPassword(secret, user.PasswordHash)
+			if err != nil || !validPw {
+				w.Header().Set("WWW-Authenticate", `Basic realm="DevBunker Git"`)
+				http.Error(w, "Invalid credentials", http.StatusUnauthorized)
+				return
+			}
+			pushedBy = user.Username
+		}
+	}
+
+	s.forge.ServeSmartHTTP(w, r, repo.Slug, subPath, pushedBy)
+}
+
 func (s *Server) notifyChannelMembers(ctx context.Context, channelID string, ev chat.Event) {
 	devs, err := s.store.ListChannelDevices(ctx, channelID)
 	if err != nil {
@@ -667,7 +1195,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		InsecureSkipVerify: true, // Local LAN / reverse proxy compatible; authenticated via HMAC token
+		InsecureSkipVerify: true,
 	})
 	if err != nil {
 		log.Printf("websocket accept error: %v", err)
@@ -687,7 +1215,6 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	// Writer pump
 	go func() {
 		ticker := time.NewTicker(25 * time.Second)
 		defer ticker.Stop()
@@ -714,7 +1241,6 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// Reader pump (keeps connection alive and detects disconnects)
 	for {
 		_, _, err := ws.Read(ctx)
 		if err != nil {
@@ -741,7 +1267,6 @@ func (s *Server) spaHandler() http.Handler {
 			fileServer.ServeHTTP(w, r)
 			return
 		}
-		// SPA fallback to index.html
 		indexBytes, err := fs.ReadFile(s.webFS, "index.html")
 		if err != nil {
 			http.NotFound(w, r)

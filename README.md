@@ -147,7 +147,7 @@ Deep dive: **[`docs/CRYPTOGRAPHY.md`](docs/CRYPTOGRAPHY.md)**.
 ## Quickstart (Target CLI & Docker)
 
 > [!TIP]
-> **Project Status:** **Phase 1 MVP (v0.1.0)** is live! Includes the single-binary Go server, embedded TypeScript/React E2EE messenger, code/diff attachments, Argon2id auth, invite-only onboarding, and `SQLite` <-> `PostgreSQL` database switching.
+> **Project Status:** **Phase 2 (v0.2.0)** is live! Single-binary Go server, tactical E2EE web messenger, embedded **Local Git Forge** (Smart HTTP + built-in SSH server), one-click **Push from Chat to Repo**, web tree/diff inspector, and `SQLite` <-> `PostgreSQL` switching.
 
 ### Run as a Single Binary
 ```bash
@@ -207,9 +207,9 @@ Need to scale from `SQLite` to `PostgreSQL` later? Run one command:
 ## Project Roadmap
 
 - [x] **Phase 0 - Architecture & Cryptographic Specification** *(Complete)*
-- [x] **Phase 1 - Core E2EE Messenger, Code Snippets & `SQLite`/`Postgres` Layer** *(Complete - MVP v0.1)*
-- [ ] **Phase 2 - Embedded Git Server (HTTP/SSH) & One-Click "Push from Chat"** *(Next Up - v0.2)*
-- [ ] **Phase 3 - Encrypted Voice Notes, Photos & Streaming Video (`LocalFS` + `S3`)** *(v0.3)*
+- [x] **Phase 1 - Core E2EE Messenger, Code Snippets & `SQLite`/`Postgres` Layer** *(Complete - v0.1)*
+- [x] **Phase 2 - Embedded Git Server (HTTP/SSH) & One-Click "Push from Chat"** *(Complete - v0.2)*
+- [ ] **Phase 3 - Encrypted Voice Notes, Photos & Streaming Video (`LocalFS` + `S3`)** *(Next Up - v0.3)*
 - [ ] **Phase 4 - 500-Dev Org Suite: Full MLS TreeKEM, PR Threads, RBAC, OIDC & Desktop App** *(v1.0)*
 
 ---

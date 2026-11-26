@@ -40,7 +40,7 @@ func Open(driver, sqlitePath, postgresDSN string, maxOpenConns int) (*SQLStore, 
 		if err != nil {
 			return nil, fmt.Errorf("open sqlite: %w", err)
 		}
-		db.SetMaxOpenConns(1) // SQLite single-writer serialized safely alongside WAL readers
+		db.SetMaxOpenConns(1)
 		if _, err := db.Exec(`PRAGMA foreign_keys = ON;`); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("enable sqlite foreign keys: %w", err)
@@ -171,6 +171,25 @@ func (s *SQLStore) Migrate(ctx context.Context) error {
 			created_at BIGINT NOT NULL
 		);`, seqDef),
 		`CREATE INDEX IF NOT EXISTS idx_messages_channel_seq ON encrypted_messages(channel_id, seq_id);`,
+		`CREATE TABLE IF NOT EXISTS repositories (
+			id TEXT PRIMARY KEY,
+			slug TEXT NOT NULL UNIQUE,
+			description TEXT NOT NULL DEFAULT '',
+			default_branch TEXT NOT NULL DEFAULT 'main',
+			linked_channel_id TEXT NOT NULL DEFAULT '',
+			is_private INT NOT NULL DEFAULT 1,
+			created_by TEXT NOT NULL REFERENCES users(id),
+			created_at BIGINT NOT NULL,
+			updated_at BIGINT NOT NULL
+		);`,
+		`CREATE TABLE IF NOT EXISTS ssh_keys (
+			id TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			title TEXT NOT NULL,
+			public_key TEXT NOT NULL,
+			fingerprint TEXT NOT NULL UNIQUE,
+			created_at BIGINT NOT NULL
+		);`,
 	}
 
 	for _, stmt := range stmts {
@@ -191,7 +210,7 @@ func (s *SQLStore) CreateUser(ctx context.Context, u User) error {
 	q := s.rebind(`INSERT INTO users (id, username, display_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
 	_, err := s.db.ExecContext(ctx, q, u.ID, strings.ToLower(u.Username), u.DisplayName, u.PasswordHash, u.Role, u.CreatedAt)
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "duplicate") {
+		if isUniqueErr(err) {
 			return ErrAlreadyExists
 		}
 		return err
@@ -341,7 +360,7 @@ func (s *SQLStore) CreateChannel(ctx context.Context, ch Channel) error {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
 	_, err := s.db.ExecContext(ctx, q, ch.ID, strings.ToLower(ch.Slug), ch.Topic, ch.Kind, ch.CurrentEpoch, ch.CipherSuite, ch.CreatedBy, ch.CreatedAt)
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "duplicate") {
+		if isUniqueErr(err) {
 			return ErrAlreadyExists
 		}
 		return err
@@ -563,15 +582,133 @@ func (s *SQLStore) CountAllMessages(ctx context.Context) (int64, error) {
 	return cnt, err
 }
 
+// --- Phase 2: Repositories & SSH Keys ---
+
+func (s *SQLStore) CreateRepository(ctx context.Context, repo Repository) error {
+	if repo.DefaultBranch == "" {
+		repo.DefaultBranch = "main"
+	}
+	priv := 0
+	if repo.IsPrivate {
+		priv = 1
+	}
+	q := s.rebind(`INSERT INTO repositories (id, slug, description, default_branch, linked_channel_id, is_private, created_by, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	_, err := s.db.ExecContext(ctx, q,
+		repo.ID, strings.ToLower(repo.Slug), repo.Description, repo.DefaultBranch,
+		repo.LinkedChannelID, priv, repo.CreatedBy, repo.CreatedAt, repo.UpdatedAt,
+	)
+	if err != nil {
+		if isUniqueErr(err) {
+			return ErrAlreadyExists
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *SQLStore) GetRepositoryBySlug(ctx context.Context, slug string) (*Repository, error) {
+	q := s.rebind(`SELECT id, slug, description, default_branch, linked_channel_id, is_private, created_by, created_at, updated_at
+		FROM repositories WHERE slug = ?`)
+	var r Repository
+	var priv int
+	err := s.db.QueryRowContext(ctx, q, strings.ToLower(strings.TrimSpace(slug))).Scan(
+		&r.ID, &r.Slug, &r.Description, &r.DefaultBranch, &r.LinkedChannelID, &priv, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	r.IsPrivate = priv == 1
+	return &r, nil
+}
+
+func (s *SQLStore) ListRepositories(ctx context.Context) ([]Repository, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, slug, description, default_branch, linked_channel_id, is_private, created_by, created_at, updated_at FROM repositories ORDER BY updated_at DESC, created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Repository
+	for rows.Next() {
+		var r Repository
+		var priv int
+		if err := rows.Scan(&r.ID, &r.Slug, &r.Description, &r.DefaultBranch, &r.LinkedChannelID, &priv, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		r.IsPrivate = priv == 1
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLStore) TouchRepositoryUpdated(ctx context.Context, slug string, updatedAt int64) error {
+	q := s.rebind(`UPDATE repositories SET updated_at = ? WHERE slug = ?`)
+	_, err := s.db.ExecContext(ctx, q, updatedAt, strings.ToLower(slug))
+	return err
+}
+
+func (s *SQLStore) CreateSSHKey(ctx context.Context, key SSHKey) error {
+	q := s.rebind(`INSERT INTO ssh_keys (id, user_id, title, public_key, fingerprint, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+	_, err := s.db.ExecContext(ctx, q, key.ID, key.UserID, key.Title, key.PublicKey, key.Fingerprint, key.CreatedAt)
+	if err != nil {
+		if isUniqueErr(err) {
+			return ErrAlreadyExists
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *SQLStore) ListSSHKeysByUser(ctx context.Context, userID string) ([]SSHKey, error) {
+	q := s.rebind(`SELECT id, user_id, title, public_key, fingerprint, created_at FROM ssh_keys WHERE user_id = ? ORDER BY created_at DESC`)
+	rows, err := s.db.QueryContext(ctx, q, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []SSHKey
+	for rows.Next() {
+		var k SSHKey
+		if err := rows.Scan(&k.ID, &k.UserID, &k.Title, &k.PublicKey, &k.Fingerprint, &k.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLStore) GetSSHKeyByFingerprint(ctx context.Context, fingerprint string) (*SSHKey, error) {
+	q := s.rebind(`SELECT k.id, k.user_id, u.username, k.title, k.public_key, k.fingerprint, k.created_at
+		FROM ssh_keys k JOIN users u ON u.id = k.user_id WHERE k.fingerprint = ?`)
+	var k SSHKey
+	err := s.db.QueryRowContext(ctx, q, fingerprint).Scan(
+		&k.ID, &k.UserID, &k.Username, &k.Title, &k.PublicKey, &k.Fingerprint, &k.CreatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &k, err
+}
+
+func (s *SQLStore) DeleteSSHKey(ctx context.Context, id, userID string) error {
+	q := s.rebind(`DELETE FROM ssh_keys WHERE id = ? AND user_id = ?`)
+	_, err := s.db.ExecContext(ctx, q, id, userID)
+	return err
+}
+
 // ExportSnapshot dumps the entire store with a cryptographic SHA-256 integrity digest over all ciphertexts.
 func (s *SQLStore) ExportSnapshot(ctx context.Context) (*Snapshot, error) {
 	snap := &Snapshot{
-		Version:      1,
+		Version:      2,
 		SourceDriver: s.dialect,
 		ExportedAt:   time.Now().UnixMilli(),
 	}
 
-	// 1. Users (including password hashes)
 	uRows, err := s.db.QueryContext(ctx, `SELECT id, username, display_name, password_hash, role, created_at FROM users ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, err
@@ -585,7 +722,6 @@ func (s *SQLStore) ExportSnapshot(ctx context.Context) (*Snapshot, error) {
 		snap.Users = append(snap.Users, u)
 	}
 
-	// 2. Devices
 	dRows, err := s.db.QueryContext(ctx, `SELECT id, user_id, label, identity_pub_key, exchange_pub_key, fingerprint, created_at FROM devices ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, err
@@ -599,21 +735,18 @@ func (s *SQLStore) ExportSnapshot(ctx context.Context) (*Snapshot, error) {
 		snap.Devices = append(snap.Devices, d)
 	}
 
-	// 3. Invites
 	invList, err := s.ListInvites(ctx)
 	if err != nil {
 		return nil, err
 	}
 	snap.Invites = invList
 
-	// 4. Channels
 	chList, err := s.ListAllChannels(ctx)
 	if err != nil {
 		return nil, err
 	}
 	snap.Channels = chList
 
-	// 5. Channel Members
 	cmRows, err := s.db.QueryContext(ctx, `SELECT channel_id, user_id, joined_at FROM channel_members ORDER BY joined_at ASC`)
 	if err != nil {
 		return nil, err
@@ -627,7 +760,6 @@ func (s *SQLStore) ExportSnapshot(ctx context.Context) (*Snapshot, error) {
 		snap.ChannelMembers = append(snap.ChannelMembers, cm)
 	}
 
-	// 6. Wrapped Epoch Keys
 	wkRows, err := s.db.QueryContext(ctx, `SELECT channel_id, epoch, recipient_device_id, sender_device_id, sender_exchange_pub_key, wrapped_key_b64, created_at FROM wrapped_epoch_keys ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, err
@@ -641,7 +773,25 @@ func (s *SQLStore) ExportSnapshot(ctx context.Context) (*Snapshot, error) {
 		snap.WrappedEpochKeys = append(snap.WrappedEpochKeys, k)
 	}
 
-	// 7. Encrypted Messages + SHA-256 Digest
+	repos, err := s.ListRepositories(ctx)
+	if err != nil {
+		return nil, err
+	}
+	snap.Repositories = repos
+
+	skRows, err := s.db.QueryContext(ctx, `SELECT id, user_id, title, public_key, fingerprint, created_at FROM ssh_keys ORDER BY created_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer skRows.Close()
+	for skRows.Next() {
+		var sk SSHKey
+		if err := skRows.Scan(&sk.ID, &sk.UserID, &sk.Title, &sk.PublicKey, &sk.Fingerprint, &sk.CreatedAt); err != nil {
+			return nil, err
+		}
+		snap.SSHKeys = append(snap.SSHKeys, sk)
+	}
+
 	hasher := sha256.New()
 	mRows, err := s.db.QueryContext(ctx, `SELECT seq_id, id, channel_id, sender_user_id, sender_device_id, epoch, cipher_suite, ciphertext_envelope, signature_b64, has_code_snippet, created_at FROM encrypted_messages ORDER BY seq_id ASC`)
 	if err != nil {
@@ -710,6 +860,22 @@ func (s *SQLStore) ImportSnapshot(ctx context.Context, snap *Snapshot) error {
 			return fmt.Errorf("import wrapped key: %w", err)
 		}
 	}
+	for _, r := range snap.Repositories {
+		priv := 0
+		if r.IsPrivate {
+			priv = 1
+		}
+		q := s.rebind(`INSERT INTO repositories (id, slug, description, default_branch, linked_channel_id, is_private, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`)
+		if _, err := tx.ExecContext(ctx, q, r.ID, r.Slug, r.Description, r.DefaultBranch, r.LinkedChannelID, priv, r.CreatedBy, r.CreatedAt, r.UpdatedAt); err != nil {
+			return fmt.Errorf("import repository %s: %w", r.Slug, err)
+		}
+	}
+	for _, sk := range snap.SSHKeys {
+		q := s.rebind(`INSERT INTO ssh_keys (id, user_id, title, public_key, fingerprint, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`)
+		if _, err := tx.ExecContext(ctx, q, sk.ID, sk.UserID, sk.Title, sk.PublicKey, sk.Fingerprint, sk.CreatedAt); err != nil {
+			return fmt.Errorf("import ssh key %s: %w", sk.ID, err)
+		}
+	}
 	for _, m := range snap.Messages {
 		hasCode := 0
 		if m.HasCodeSnippet {
@@ -730,7 +896,6 @@ func (s *SQLStore) ImportSnapshot(ctx context.Context, snap *Snapshot) error {
 		return err
 	}
 
-	// Verify destination ciphertext SHA-256 digest matches source byte-for-byte
 	verifySnap, err := s.ExportSnapshot(ctx)
 	if err != nil {
 		return fmt.Errorf("verify destination snapshot: %w", err)
@@ -739,4 +904,9 @@ func (s *SQLStore) ImportSnapshot(ctx context.Context, snap *Snapshot) error {
 		return fmt.Errorf("ciphertext integrity mismatch: got %s, want %s", verifySnap.CiphertextSHA256, snap.CiphertextSHA256)
 	}
 	return nil
+}
+
+func isUniqueErr(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unique") || strings.Contains(msg, "duplicate")
 }

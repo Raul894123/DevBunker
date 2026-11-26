@@ -21,10 +21,20 @@ export interface CodeAttachment {
   content: string;
 }
 
+export interface GitSyncAttachment {
+  repoSlug: string;
+  branch: string;
+  sha: string;
+  shortSha: string;
+  subject: string;
+  filePath?: string;
+}
+
 export interface DecryptedPayload {
   v: 1;
   text: string;
   code?: CodeAttachment;
+  gitSync?: GitSyncAttachment;
   sentAt: number;
 }
 
@@ -61,7 +71,6 @@ function randomId(prefix: string): string {
   return `${prefix}_${bytesToHex(buf)}`;
 }
 
-// Loads existing device keypair from localStorage or generates a fresh cryptographic identity.
 export async function getOrCreateDeviceIdentity(): Promise<StoredDeviceIdentity> {
   const raw = localStorage.getItem(STORAGE_KEY_BUNDLE);
   if (raw) {
@@ -111,7 +120,6 @@ export async function getOrCreateDeviceIdentity(): Promise<StoredDeviceIdentity>
   return identity;
 }
 
-// Channel Epoch Key Cache (channelId:epoch -> Base64 32-byte AES-256 key)
 function loadChannelKeyMap(): Record<string, string> {
   try {
     return JSON.parse(localStorage.getItem(STORAGE_CHANNEL_KEYS) || '{}') as Record<string, string>;
@@ -183,7 +191,6 @@ async function deriveWrappingKey(
   );
 }
 
-// Wraps the 256-bit channel epoch key specifically for a target member device via ECDH + HKDF + AES-256-GCM.
 export async function wrapEpochKeyForDevice(
   rawEpochKey: Uint8Array,
   senderIdentity: StoredDeviceIdentity,
@@ -212,7 +219,6 @@ export async function wrapEpochKeyForDevice(
   return bytesToBase64(combined);
 }
 
-// Unwraps a channel epoch key addressed to our device.
 export async function unwrapEpochKeyFromDevice(
   wrappedB64: string,
   myIdentity: StoredDeviceIdentity,
@@ -238,7 +244,6 @@ export async function unwrapEpochKeyFromDevice(
   return new Uint8Array(raw);
 }
 
-// Encrypts a chat message (text + optional code block) with AES-256-GCM and signs the envelope with ECDSA P-256.
 export async function encryptAndSignMessage(
   payload: DecryptedPayload,
   rawEpochKey: Uint8Array,
@@ -293,7 +298,6 @@ export async function encryptAndSignMessage(
   };
 }
 
-// Decrypts an AEAD envelope and optionally verifies the sender device's cryptographic signature.
 export async function decryptAndVerifyMessage(
   ciphertextEnvelope: string,
   signatureB64: string,
@@ -348,7 +352,6 @@ export async function decryptAndVerifyMessage(
   return { payload, signatureVerified };
 }
 
-// Exports an encrypted Recovery Kit JSON protected by a passphrase (PBKDF2-SHA256 + AES-256-GCM).
 export async function exportEncryptedKeyBackup(passphrase: string): Promise<string> {
   const identity = await getOrCreateDeviceIdentity();
   const channelKeys = loadChannelKeyMap();

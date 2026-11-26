@@ -3,6 +3,7 @@ import {
   CIPHER_SUITE_ID,
   CodeAttachment,
   DecryptedPayload,
+  GitSyncAttachment,
   StoredDeviceIdentity,
   cacheChannelKey,
   decryptAndVerifyMessage,
@@ -22,12 +23,15 @@ interface NodeStatus {
   version: string;
   initialized: boolean;
   user_count: number;
+  repo_count: number;
   encrypted_messages: number;
   database_driver: string;
   media_driver: string;
+  git_ssh_port: number;
   air_gapped: boolean;
   registration_mode: string;
   memory_alloc_mb: number;
+  uptime_seconds: number;
 }
 
 interface User {
@@ -90,6 +94,53 @@ interface ViewMessage {
   decryptError?: string;
 }
 
+interface BranchInfo {
+  name: string;
+  short_sha: string;
+  updated_at: number;
+}
+
+interface CommitInfo {
+  sha: string;
+  short_sha: string;
+  branch?: string;
+  author_name: string;
+  author_email: string;
+  timestamp: number;
+  subject: string;
+  body?: string;
+  patch?: string;
+}
+
+interface RepoRecord {
+  id: string;
+  slug: string;
+  description: string;
+  default_branch: string;
+  linked_channel_id: string;
+  is_private: boolean;
+  http_clone_url: string;
+  ssh_clone_url: string;
+  branches: BranchInfo[];
+  head_commit?: CommitInfo;
+}
+
+interface TreeEntry {
+  name: string;
+  path: string;
+  type: 'tree' | 'blob';
+  mode: string;
+  size: number;
+}
+
+interface SSHKeyRecord {
+  id: string;
+  title: string;
+  public_key: string;
+  fingerprint: string;
+  created_at: number;
+}
+
 const CODE_LANGUAGES = [
   'go',
   'typescript',
@@ -108,8 +159,9 @@ export default function App() {
   const [identity, setIdentity] = useState<StoredDeviceIdentity | null>(null);
   const [token, setToken] = useState<string>(() => localStorage.getItem(TOKEN_STORAGE_KEY) || '');
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [activeTab, setActiveTab] = useState<'messenger' | 'forge' | 'access'>('messenger');
 
-  // Auth form state
+  // Auth Gate
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -118,7 +170,7 @@ export default function App() {
   const [authError, setAuthError] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
 
-  // Workspace state
+  // Messenger State
   const [channels, setChannels] = useState<Channel[]>([]);
   const [activeChannelId, setActiveChannelId] = useState<string>('');
   const [channelDevices, setChannelDevices] = useState<DeviceRecord[]>([]);
@@ -127,22 +179,53 @@ export default function App() {
   const [messages, setMessages] = useState<ViewMessage[]>([]);
   const [expandedCipherIds, setExpandedCipherIds] = useState<Record<string, boolean>>({});
 
-  // Composer state
+  // Push-from-Chat Drawer State
+  const [pushDrawerMsgId, setPushDrawerMsgId] = useState<string>('');
+  const [pushRepoSlug, setPushRepoSlug] = useState<string>('');
+  const [pushBranch, setPushBranch] = useState<string>('main');
+  const [pushFilePath, setPushFilePath] = useState<string>('');
+  const [pushMode, setPushMode] = useState<'file' | 'patch'>('file');
+  const [pushCommitMsg, setPushCommitMsg] = useState<string>('');
+  const [pushBusy, setPushBusy] = useState(false);
+
+  // Composer
   const [draftText, setDraftText] = useState('');
   const [attachCodeOpen, setAttachCodeOpen] = useState(false);
-  const [codeFilename, setCodeFilename] = useState('patch.diff');
-  const [codeLang, setCodeLang] = useState('diff');
+  const [codeFilename, setCodeFilename] = useState('pkg/engine/handler.go');
+  const [codeLang, setCodeLang] = useState('go');
   const [codeContent, setCodeContent] = useState('');
   const [sending, setSending] = useState(false);
 
-  // Sidebar / Inspector actions
+  // Channels & Invites
   const [newChannelOpen, setNewChannelOpen] = useState(false);
   const [newChannelSlug, setNewChannelSlug] = useState('');
   const [newChannelTopic, setNewChannelTopic] = useState('');
   const [newChannelKind, setNewChannelKind] = useState<'team' | 'repo'>('repo');
   const [latestInvite, setLatestInvite] = useState<string>('');
+
+  // Git Forge State
+  const [repos, setRepos] = useState<RepoRecord[]>([]);
+  const [activeRepoSlug, setActiveRepoSlug] = useState<string>('');
+  const [forgeSubView, setForgeSubView] = useState<'tree' | 'commits' | 'newfile'>('tree');
+  const [activeRef, setActiveRef] = useState<string>('main');
+  const [treePath, setTreePath] = useState<string>('');
+  const [treeEntries, setTreeEntries] = useState<TreeEntry[]>([]);
+  const [viewingBlob, setViewingBlob] = useState<{ path: string; content: string } | null>(null);
+  const [repoCommits, setRepoCommits] = useState<CommitInfo[]>([]);
+  const [selectedCommit, setSelectedCommit] = useState<CommitInfo | null>(null);
+  const [newRepoOpen, setNewRepoOpen] = useState(false);
+  const [newRepoSlug, setNewRepoSlug] = useState('');
+  const [newRepoDesc, setNewRepoDesc] = useState('');
+  const [webCommitPath, setWebCommitPath] = useState('README.md');
+  const [webCommitContent, setWebCommitContent] = useState('# Project\n');
+  const [webCommitMsg, setWebCommitMsg] = useState('docs: initialize repository');
+
+  // Access & SSH State
+  const [sshKeys, setSshKeys] = useState<SSHKeyRecord[]>([]);
+  const [newSshTitle, setNewSshTitle] = useState('');
+  const [newSshPub, setNewSshPub] = useState('');
   const [backupPass, setBackupPass] = useState('');
-  const [statusToast, setStatusToast] = useState('');
+  const [sysNotice, setSysNotice] = useState('READY');
 
   const msgEndRef = useRef<HTMLDivElement | null>(null);
   const activeChannelRef = useRef<string>('');
@@ -151,6 +234,21 @@ export default function App() {
   const activeChannel = useMemo(
     () => channels.find((c) => c.id === activeChannelId) || null,
     [channels, activeChannelId]
+  );
+
+  const activeRepo = useMemo(
+    () => repos.find((r) => r.slug === activeRepoSlug) || null,
+    [repos, activeRepoSlug]
+  );
+
+  const linkedRepoForChannel = useMemo(
+    () =>
+      activeChannel
+        ? repos.find(
+            (r) => r.linked_channel_id === activeChannel.id || r.slug === activeChannel.slug
+          ) || null
+        : null,
+    [repos, activeChannel]
   );
 
   const apiFetch = useCallback(
@@ -170,7 +268,6 @@ export default function App() {
     [token]
   );
 
-  // Load node status & local WebCrypto device identity
   useEffect(() => {
     fetch('/api/v1/node/status')
       .then((r) => r.json())
@@ -187,7 +284,6 @@ export default function App() {
     }
   }, []);
 
-  // Validate existing token if present
   useEffect(() => {
     if (!token) {
       setCurrentUser(null);
@@ -202,7 +298,6 @@ export default function App() {
       });
   }, [token, apiFetch]);
 
-  // Ensure our device holds (or distributes) the E2EE AES-256-GCM key for a channel
   const ensureChannelEpochKey = useCallback(
     async (ch: Channel, devs: DeviceRecord[]): Promise<Uint8Array | null> => {
       if (!identity) return null;
@@ -226,7 +321,6 @@ export default function App() {
       }
 
       if (!rawKey && devs.length > 0) {
-        // Bootstrap channel epoch #1 key and wrap it for every member device via ECDH + HKDF
         rawKey = generateFreshEpochKey();
         cacheChannelKey(ch.id, ch.current_epoch, rawKey);
 
@@ -259,7 +353,6 @@ export default function App() {
     [identity, apiFetch]
   );
 
-  // Decrypt a batch of wire messages using the cached channel epoch key
   const decryptWireMessages = useCallback(
     async (
       wires: WireEncryptedMessage[],
@@ -270,7 +363,7 @@ export default function App() {
         return wires.map((wire) => ({
           wire,
           signatureVerified: false,
-          decryptError: 'Waiting for channel epoch key...',
+          decryptError: 'AWAITING EPOCH KEY',
         }));
       }
 
@@ -297,7 +390,7 @@ export default function App() {
           out.push({
             wire,
             signatureVerified: false,
-            decryptError: 'Encrypted under a different key or epoch',
+            decryptError: 'KEY/EPOCH MISMATCH',
           });
         }
       }
@@ -306,23 +399,32 @@ export default function App() {
     []
   );
 
-  // Load workspace channels & users once authenticated
   const refreshWorkspace = useCallback(async () => {
     if (!currentUser) return;
-    const [chRes, usrRes, stRes] = await Promise.all([
+    const [chRes, usrRes, repoRes, sshRes, stRes] = await Promise.all([
       apiFetch<{ channels: Channel[] }>('/api/v1/channels'),
       apiFetch<{ users: User[]; online_user_ids: string[] }>('/api/v1/users'),
+      apiFetch<{ repositories: RepoRecord[] }>('/api/v1/repos'),
+      apiFetch<{ ssh_keys: SSHKeyRecord[] }>('/api/v1/ssh-keys'),
       fetch('/api/v1/node/status').then((r) => r.json() as Promise<NodeStatus>),
     ]);
-    const list = chRes.channels || [];
-    setChannels(list);
+    const chList = chRes.channels || [];
+    const repoList = repoRes.repositories || [];
+    setChannels(chList);
     setUsers(usrRes.users || []);
     setOnlineUserIds(usrRes.online_user_ids || []);
+    setRepos(repoList);
+    setSshKeys(sshRes.ssh_keys || []);
     setNodeStatus(stRes);
-    if (list.length > 0 && !activeChannelRef.current) {
-      setActiveChannelId(list[0].id);
+
+    if (chList.length > 0 && !activeChannelRef.current) {
+      setActiveChannelId(chList[0].id);
     }
-  }, [currentUser, apiFetch]);
+    if (repoList.length > 0 && !activeRepoSlug) {
+      setActiveRepoSlug(repoList[0].slug);
+      setActiveRef(repoList[0].default_branch || 'main');
+    }
+  }, [currentUser, apiFetch, activeRepoSlug]);
 
   useEffect(() => {
     if (currentUser) {
@@ -330,7 +432,6 @@ export default function App() {
     }
   }, [currentUser, refreshWorkspace]);
 
-  // Load devices, epoch keys, and encrypted messages when switching channels
   const loadActiveChannelHistory = useCallback(async () => {
     if (!activeChannel || !currentUser || !identity) return;
     const devRes = await apiFetch<{ devices: DeviceRecord[] }>(
@@ -343,11 +444,7 @@ export default function App() {
     const msgRes = await apiFetch<{ messages: WireEncryptedMessage[] }>(
       `/api/v1/channels/${activeChannel.id}/messages`
     );
-    const decrypted = await decryptWireMessages(
-      msgRes.messages || [],
-      devs,
-      epochKey
-    );
+    const decrypted = await decryptWireMessages(msgRes.messages || [], devs, epochKey);
     setMessages(decrypted);
   }, [activeChannel, currentUser, identity, apiFetch, ensureChannelEpochKey, decryptWireMessages]);
 
@@ -355,12 +452,35 @@ export default function App() {
     loadActiveChannelHistory().catch(() => {});
   }, [loadActiveChannelHistory]);
 
-  // Scroll to bottom when new messages arrive
   useEffect(() => {
     msgEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length]);
 
-  // Live WebSocket E2EE Relay subscription
+  // Load Git Forge repository tree & commits when viewing a repo
+  const loadRepoInspector = useCallback(
+    async (slug: string, ref: string, pathStr: string) => {
+      if (!slug || !currentUser) return;
+      const [treeRes, commitsRes] = await Promise.all([
+        apiFetch<{ entries: TreeEntry[] }>(
+          `/api/v1/repos/${slug}/tree?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(pathStr)}`
+        ),
+        apiFetch<{ commits: CommitInfo[] }>(
+          `/api/v1/repos/${slug}/commits?ref=${encodeURIComponent(ref)}`
+        ),
+      ]);
+      setTreeEntries(treeRes.entries || []);
+      setRepoCommits(commitsRes.commits || []);
+    },
+    [currentUser, apiFetch]
+  );
+
+  useEffect(() => {
+    if (activeTab === 'forge' && activeRepoSlug) {
+      loadRepoInspector(activeRepoSlug, activeRef, treePath).catch(() => {});
+    }
+  }, [activeTab, activeRepoSlug, activeRef, treePath, loadRepoInspector]);
+
+  // Real-time WebSocket Relay
   useEffect(() => {
     if (!token || !currentUser || !identity) return;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -386,9 +506,20 @@ export default function App() {
           return;
         }
 
+        if (frame.type === 'repo.created' || frame.type === 'repo.pushed') {
+          refreshWorkspace().catch(() => {});
+          if (frame.type === 'repo.pushed') {
+            const p = frame.payload as { repo_slug: string; branch: string; via: string };
+            setSysNotice(`GIT PUSH // ${p.repo_slug}:${p.branch} (${p.via.toUpperCase()})`);
+            if (p.repo_slug === activeRepoSlug) {
+              loadRepoInspector(p.repo_slug, activeRef, treePath).catch(() => {});
+            }
+          }
+          return;
+        }
+
         if (frame.type === 'member.joined') {
           const info = frame.payload as { channel_id: string; device: DeviceRecord };
-          // Share cached epoch key with newly joined teammate device automatically
           const rawKey = getCachedChannelKey(info.channel_id, 1);
           if (rawKey && info.device?.exchange_pub_key) {
             const wrapped = await wrapEpochKeyForDevice(
@@ -433,11 +564,7 @@ export default function App() {
             `/api/v1/channels/${wire.channel_id}/devices`
           );
           const devs = devRes.devices || [];
-          const [dec] = await decryptWireMessages(
-            [wire],
-            devs,
-            epochKey
-          );
+          const [dec] = await decryptWireMessages([wire], devs, epochKey);
           setMessages((prev) => (prev.some((m) => m.wire.id === wire.id) ? prev : [...prev, dec]));
         }
       } catch {
@@ -446,12 +573,24 @@ export default function App() {
     };
 
     return () => ws.close();
-  }, [token, currentUser, identity, apiFetch, decryptWireMessages, loadActiveChannelHistory, refreshWorkspace]);
+  }, [
+    token,
+    currentUser,
+    identity,
+    activeRepoSlug,
+    activeRef,
+    treePath,
+    apiFetch,
+    decryptWireMessages,
+    loadActiveChannelHistory,
+    loadRepoInspector,
+    refreshWorkspace,
+  ]);
 
   async function handleAuthSubmit(e: FormEvent) {
     e.preventDefault();
     if (!identity) {
-      setAuthError('WebCrypto API unavailable. Open via http://localhost or HTTPS.');
+      setAuthError('WebCrypto unavailable. Access via localhost or HTTPS.');
       return;
     }
     setAuthError('');
@@ -466,7 +605,7 @@ export default function App() {
           password,
           invite_code: inviteCode,
           device_id: identity.deviceId,
-          device_label: navigator.platform || 'Web Client',
+          device_label: navigator.platform || 'Workstation',
           identity_pub_key: identity.identityPublicSpkiB64,
           exchange_pub_key: identity.exchangePublicSpkiB64,
           fingerprint: identity.fingerprint,
@@ -483,6 +622,34 @@ export default function App() {
     }
   }
 
+  async function broadcastEncryptedPayload(ch: Channel, payload: DecryptedPayload) {
+    if (!identity) return;
+    let epochKey = getCachedChannelKey(ch.id, ch.current_epoch);
+    if (!epochKey) {
+      epochKey = await ensureChannelEpochKey(ch, channelDevices);
+    }
+    if (!epochKey) {
+      throw new Error('Channel E2EE key unavailable');
+    }
+    const { ciphertextEnvelope, signatureB64 } = await encryptAndSignMessage(
+      payload,
+      epochKey,
+      ch.id,
+      ch.current_epoch,
+      identity
+    );
+    await apiFetch(`/api/v1/channels/${ch.id}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({
+        epoch: ch.current_epoch,
+        cipher_suite: CIPHER_SUITE_ID,
+        ciphertext_envelope: ciphertextEnvelope,
+        signature_b64: signatureB64,
+        has_code_snippet: Boolean(payload.code || payload.gitSync),
+      }),
+    });
+  }
+
   async function handleSendMessage(e: FormEvent) {
     e.preventDefault();
     if (!activeChannel || !identity || sending) return;
@@ -490,47 +657,20 @@ export default function App() {
 
     setSending(true);
     try {
-      let epochKey = getCachedChannelKey(activeChannel.id, activeChannel.current_epoch);
-      if (!epochKey) {
-        epochKey = await ensureChannelEpochKey(activeChannel, channelDevices);
-      }
-      if (!epochKey) {
-        throw new Error('Channel E2EE key is not initialized yet');
-      }
-
       const codeObj: CodeAttachment | undefined =
         attachCodeOpen && codeContent.trim()
           ? {
-              filename: codeFilename.trim() || 'snippet.txt',
+              filename: codeFilename.trim() || 'snippet.go',
               language: codeLang,
               content: codeContent,
             }
           : undefined;
 
-      const payload: DecryptedPayload = {
+      await broadcastEncryptedPayload(activeChannel, {
         v: 1,
         text: draftText.trim(),
         code: codeObj,
         sentAt: Date.now(),
-      };
-
-      const { ciphertextEnvelope, signatureB64 } = await encryptAndSignMessage(
-        payload,
-        epochKey,
-        activeChannel.id,
-        activeChannel.current_epoch,
-        identity
-      );
-
-      await apiFetch(`/api/v1/channels/${activeChannel.id}/messages`, {
-        method: 'POST',
-        body: JSON.stringify({
-          epoch: activeChannel.current_epoch,
-          cipher_suite: CIPHER_SUITE_ID,
-          ciphertext_envelope: ciphertextEnvelope,
-          signature_b64: signatureB64,
-          has_code_snippet: Boolean(codeObj),
-        }),
       });
 
       setDraftText('');
@@ -538,10 +678,105 @@ export default function App() {
         setCodeContent('');
         setAttachCodeOpen(false);
       }
+      setSysNotice('E2EE ENVELOPE DISPATCHED');
     } catch (err) {
-      setStatusToast(err instanceof Error ? err.message : 'Send failed');
+      setSysNotice(err instanceof Error ? err.message : 'SEND ERROR');
     } finally {
       setSending(false);
+    }
+  }
+
+  function openPushDrawer(msgId: string, code: CodeAttachment) {
+    if (pushDrawerMsgId === msgId) {
+      setPushDrawerMsgId('');
+      return;
+    }
+    const defaultRepo = linkedRepoForChannel?.slug || repos[0]?.slug || '';
+    const isPatch =
+      code.language === 'diff' ||
+      code.filename.endsWith('.diff') ||
+      code.filename.endsWith('.patch');
+
+    setPushDrawerMsgId(msgId);
+    setPushRepoSlug(defaultRepo);
+    setPushBranch('main');
+    setPushMode(isPatch ? 'patch' : 'file');
+    setPushFilePath(isPatch ? '' : code.filename);
+    setPushCommitMsg(
+      isPatch ? `patch: apply ${code.filename} from chat` : `feat: update ${code.filename} from chat`
+    );
+  }
+
+  async function handlePushCodeToRepo(code: CodeAttachment) {
+    if (!activeChannel || pushBusy) return;
+    setPushBusy(true);
+    try {
+      let targetSlug = pushRepoSlug.trim();
+      // Auto-initialize a repository if the bunker has zero repos yet
+      if (!targetSlug) {
+        targetSlug = activeChannel.slug === 'general' ? 'core-repo' : activeChannel.slug;
+        await apiFetch('/api/v1/repos', {
+          method: 'POST',
+          body: JSON.stringify({
+            slug: targetSlug,
+            description: `Auto-initialized from #${activeChannel.slug}`,
+            default_branch: 'main',
+            linked_channel_id: activeChannel.id,
+          }),
+        });
+      }
+
+      const res = await apiFetch<{
+        repo_slug: string;
+        branch: string;
+        commit: CommitInfo;
+      }>(`/api/v1/repos/${targetSlug}/chat-commit`, {
+        method: 'POST',
+        body: JSON.stringify({
+          branch: pushBranch.trim() || 'main',
+          file_path: pushFilePath.trim(),
+          content: code.content,
+          mode: pushMode,
+          message: pushCommitMsg.trim() || `Update ${code.filename}`,
+        }),
+      });
+
+      const syncMeta: GitSyncAttachment = {
+        repoSlug: res.repo_slug,
+        branch: res.branch,
+        sha: res.commit.sha,
+        shortSha: res.commit.short_sha,
+        subject: res.commit.subject,
+        filePath: pushMode === 'file' ? pushFilePath.trim() : undefined,
+      };
+
+      await broadcastEncryptedPayload(activeChannel, {
+        v: 1,
+        text: '',
+        gitSync: syncMeta,
+        sentAt: Date.now(),
+      });
+
+      setPushDrawerMsgId('');
+      setSysNotice(`COMMITTED ${res.commit.short_sha} -> ${res.repo_slug}:${res.branch}`);
+      await refreshWorkspace();
+    } catch (err) {
+      setSysNotice(err instanceof Error ? err.message : 'GIT COMMIT FAILED');
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function inspectCommitInForge(repoSlug: string, sha: string, branch?: string) {
+    setActiveRepoSlug(repoSlug);
+    if (branch) setActiveRef(branch);
+    setForgeSubView('commits');
+    setActiveTab('forge');
+    try {
+      const detail = await apiFetch<CommitInfo>(`/api/v1/repos/${repoSlug}/commits/${sha}`);
+      setSelectedCommit(detail);
+    } catch (err) {
+      setSysNotice(err instanceof Error ? err.message : 'COMMIT FETCH FAILED');
     }
   }
 
@@ -563,7 +798,77 @@ export default function App() {
       setNewChannelTopic('');
       setNewChannelOpen(false);
     } catch (err) {
-      setStatusToast(err instanceof Error ? err.message : 'Failed to create channel');
+      setSysNotice(err instanceof Error ? err.message : 'CHANNEL ERROR');
+    }
+  }
+
+  async function handleCreateRepo(e: FormEvent) {
+    e.preventDefault();
+    if (!newRepoSlug.trim()) return;
+    try {
+      const created = await apiFetch<RepoRecord>('/api/v1/repos', {
+        method: 'POST',
+        body: JSON.stringify({
+          slug: newRepoSlug.trim(),
+          description: newRepoDesc.trim(),
+          default_branch: 'main',
+        }),
+      });
+      await refreshWorkspace();
+      setActiveRepoSlug(created.slug);
+      setActiveRef(created.default_branch);
+      setTreePath('');
+      setViewingBlob(null);
+      setNewRepoSlug('');
+      setNewRepoDesc('');
+      setNewRepoOpen(false);
+      setSysNotice(`REPO INITIALIZED // ${created.slug}.git`);
+    } catch (err) {
+      setSysNotice(err instanceof Error ? err.message : 'REPO CREATE ERROR');
+    }
+  }
+
+  async function handleWebDirectCommit(e: FormEvent) {
+    e.preventDefault();
+    if (!activeRepo) return;
+    try {
+      const res = await apiFetch<{ commit: CommitInfo }>(
+        `/api/v1/repos/${activeRepo.slug}/chat-commit`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            branch: activeRef || activeRepo.default_branch,
+            file_path: webCommitPath.trim(),
+            content: webCommitContent,
+            mode: 'file',
+            message: webCommitMsg.trim() || `Update ${webCommitPath}`,
+          }),
+        }
+      );
+      setSysNotice(`COMMITTED ${res.commit.short_sha}`);
+      setForgeSubView('tree');
+      setViewingBlob(null);
+      await refreshWorkspace();
+      await loadRepoInspector(activeRepo.slug, activeRef || 'main', treePath);
+    } catch (err) {
+      setSysNotice(err instanceof Error ? err.message : 'COMMIT ERROR');
+    }
+  }
+
+  async function handleOpenTreeEntry(entry: TreeEntry) {
+    if (!activeRepo) return;
+    if (entry.type === 'tree') {
+      setViewingBlob(null);
+      setTreePath(entry.path);
+      return;
+    }
+    try {
+      const res = await apiFetch<{ path: string; content: string }>(
+        `/api/v1/repos/${activeRepo.slug}/blob?ref=${encodeURIComponent(activeRef)}&path=${encodeURIComponent(entry.path)}`
+      );
+      setViewingBlob(res);
+    } catch (err) {
+      setSysNotice(err instanceof Error ? err.message : 'BLOB READ ERROR');
     }
   }
 
@@ -575,15 +880,41 @@ export default function App() {
       });
       setLatestInvite(inv.code);
       await navigator.clipboard?.writeText(inv.code).catch(() => {});
-      setStatusToast(`Invite ${inv.code} copied!`);
+      setSysNotice(`INVITE COPIED // ${inv.code}`);
     } catch (err) {
-      setStatusToast(err instanceof Error ? err.message : 'Could not create invite');
+      setSysNotice(err instanceof Error ? err.message : 'INVITE ERROR');
     }
+  }
+
+  async function handleAddSSHKey(e: FormEvent) {
+    e.preventDefault();
+    if (!newSshPub.trim()) return;
+    try {
+      await apiFetch('/api/v1/ssh-keys', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: newSshTitle.trim() || 'Workstation',
+          public_key: newSshPub.trim(),
+        }),
+      });
+      setNewSshTitle('');
+      setNewSshPub('');
+      await refreshWorkspace();
+      setSysNotice('SSH PUBLIC KEY REGISTERED');
+    } catch (err) {
+      setSysNotice(err instanceof Error ? err.message : 'INVALID SSH KEY');
+    }
+  }
+
+  async function handleDeleteSSHKey(id: string) {
+    await apiFetch(`/api/v1/ssh-keys/${id}`, { method: 'DELETE' });
+    await refreshWorkspace();
+    setSysNotice('SSH KEY REVOKED');
   }
 
   async function handleDownloadBackup() {
     if (backupPass.length < 8) {
-      setStatusToast('Enter at least 8 characters for backup passphrase');
+      setSysNotice('PASSPHRASE MUST BE 8+ CHARS');
       return;
     }
     const json = await exportEncryptedKeyBackup(backupPass);
@@ -591,11 +922,11 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `devbunker-keybackup-${currentUser?.username || 'device'}.json`;
+    a.download = `devbunker-vault-${currentUser?.username || 'key'}.json`;
     a.click();
     URL.revokeObjectURL(url);
     setBackupPass('');
-    setStatusToast('Encrypted E2EE key backup downloaded');
+    setSysNotice('E2EE KEY VAULT EXPORTED');
   }
 
   function handleLogout() {
@@ -605,537 +936,1208 @@ export default function App() {
     setMessages([]);
   }
 
-  function renderCodeContent(code: CodeAttachment) {
-    const lines = code.content.split('\n');
-    const isDiff =
-      code.language === 'diff' ||
-      code.filename.endsWith('.diff') ||
-      code.filename.endsWith('.patch');
-
+  function renderMonospaceCodeBlock(content: string, isDiffMode: boolean) {
+    const lines = content.replace(/\n$/, '').split('\n');
     return (
-      <div className="code-box">
-        <div className="code-header">
-          <span>
-            {code.filename} ({code.language})
-          </span>
-          <div className="code-actions">
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => navigator.clipboard?.writeText(code.content)}
-            >
-              Copy
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => {
-                const blob = new Blob([code.content], { type: 'text/plain;charset=utf-8' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = code.filename;
-                a.click();
-                URL.revokeObjectURL(url);
-              }}
-            >
-              Download
-            </button>
-          </div>
-        </div>
-        <pre className="code-pre">
-          {lines.map((line, idx) => {
-            if (isDiff && line.startsWith('+')) {
-              return (
-                <span key={idx} className="diff-add">
-                  {line}
-                </span>
-              );
-            }
-            if (isDiff && line.startsWith('-')) {
-              return (
-                <span key={idx} className="diff-del">
-                  {line}
-                </span>
-              );
-            }
-            return (
-              <span key={idx}>
-                {line}
-                {'\n'}
-              </span>
-            );
-          })}
-        </pre>
+      <div className="code-scroll">
+        {lines.map((line, i) => {
+          let cls = 'code-line';
+          if (isDiffMode) {
+            if (line.startsWith('+') && !line.startsWith('+++')) cls += ' add';
+            else if (line.startsWith('-') && !line.startsWith('---')) cls += ' del';
+          }
+          return (
+            <div key={i} className={cls}>
+              <span className="code-ln">{i + 1}</span>
+              <span className="code-txt">{line || ' '}</span>
+            </div>
+          );
+        })}
       </div>
     );
   }
 
-  // Render Auth / Onboarding Screen
+  // --- Auth Gate ---
   if (!currentUser) {
     const isFirstSetup = nodeStatus && !nodeStatus.initialized;
     return (
-      <div className="auth-shell">
-        <div className="auth-card">
-          <div className="brand-row">
-            <div className="brand-title">
-              Dev<span>Bunker</span>
-            </div>
-            <span className="pill-emerald">ZERO TELEMETRY</span>
+      <div className="auth-gate">
+        <div className="auth-frame">
+          <div className="auth-frame-top">
+            <span>DEVBUNKER // NODE v{nodeStatus?.version || '0.2.0'}</span>
+            <span style={{ color: '#4ade80' }}>AIR-GAP: {nodeStatus?.air_gapped ? 'ON' : 'OFF'}</span>
           </div>
-          <p className="auth-sub">
-            {isFirstSetup
-              ? 'First-run setup: create the Owner account to initialize your local encrypted bunker.'
-              : 'Self-hosted End-to-End Encrypted team messenger & code workspace.'}
-          </p>
+          <div className="auth-frame-body">
+            <h1 className="auth-heading">
+              {isFirstSetup ? 'INITIALIZE BUNKER' : 'AUTHENTICATE'}
+            </h1>
+            <p className="auth-desc">
+              {isFirstSetup
+                ? 'Provision the primary owner account, local E2EE device identity, and core Git bare repository.'
+                : 'Local End-to-End Encrypted engineering workspace & Git forge.'}
+            </p>
 
-          {!isFirstSetup && (
-            <div className="tab-switch">
-              <button
-                type="button"
-                className={`tab-btn ${authMode === 'login' ? 'active' : ''}`}
-                onClick={() => setAuthMode('login')}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                className={`tab-btn ${authMode === 'register' ? 'active' : ''}`}
-                onClick={() => setAuthMode('register')}
-              >
-                Join Bunker
-              </button>
-            </div>
-          )}
-
-          {authError && <div className="error-box">{authError}</div>}
-
-          <form onSubmit={handleAuthSubmit}>
-            <div className="field">
-              <label>Username</label>
-              <input
-                className="input"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="raul"
-                required
-              />
-            </div>
-
-            {authMode === 'register' && (
-              <div className="field">
-                <label>Display Name</label>
-                <input
-                  className="input"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Raul (Founder)"
-                />
+            {!isFirstSetup && (
+              <div className="seg-bar">
+                <button
+                  type="button"
+                  className={`seg-btn ${authMode === 'login' ? 'active' : ''}`}
+                  onClick={() => setAuthMode('login')}
+                >
+                  01 / Sign In
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${authMode === 'register' ? 'active' : ''}`}
+                  onClick={() => setAuthMode('register')}
+                >
+                  02 / Join Invite
+                </button>
               </div>
             )}
 
-            <div className="field">
-              <label>Password (hashed with Argon2id)</label>
-              <input
-                type="password"
-                className="input"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Minimum 8 characters"
-                required
-              />
-            </div>
+            {authError && <div className="alert-err">[ERR] {authError}</div>}
 
-            {authMode === 'register' && !isFirstSetup && nodeStatus?.registration_mode === 'invite_only' && (
+            <form onSubmit={handleAuthSubmit}>
               <div className="field">
-                <label>Team Invite Code</label>
+                <label>Handle / Username</label>
                 <input
-                  className="input"
-                  value={inviteCode}
-                  onChange={(e) => setInviteCode(e.target.value)}
-                  placeholder="BUNKER-XXXXXXXX"
+                  className="input mono"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="raul"
                   required
                 />
               </div>
-            )}
 
-            <button type="submit" className="btn-primary" disabled={authBusy}>
-              {authBusy
-                ? 'Establishing E2EE Keys...'
-                : isFirstSetup
-                ? 'Initialize Bunker & Generate Keys'
-                : authMode === 'login'
-                ? 'Unlock Workspace'
-                : 'Register Device & Join'}
-            </button>
-          </form>
+              {authMode === 'register' && (
+                <div className="field">
+                  <label>Display Name</label>
+                  <input
+                    className="input"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="Raul"
+                  />
+                </div>
+              )}
 
-          {identity && (
-            <div style={{ marginTop: 18 }}>
-              <div style={{ fontSize: 11, color: '#64748b' }}>
-                Local Device Public Key Fingerprint (SHA-256):
+              <div className="field">
+                <label>Passphrase (Argon2id-64MB)</label>
+                <input
+                  type="password"
+                  className="input mono"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Min 8 chars"
+                  required
+                />
               </div>
-              <div className="fp-box">{identity.fingerprint}</div>
-            </div>
-          )}
+
+              {authMode === 'register' &&
+                !isFirstSetup &&
+                nodeStatus?.registration_mode === 'invite_only' && (
+                  <div className="field">
+                    <label>Access Token / Invite</label>
+                    <input
+                      className="input mono"
+                      value={inviteCode}
+                      onChange={(e) => setInviteCode(e.target.value)}
+                      placeholder="BUNKER-XXXXXXXX"
+                      required
+                    />
+                  </div>
+                )}
+
+              <button
+                type="submit"
+                className="btn btn-solid"
+                style={{ width: '100%', padding: '10px', marginTop: 4 }}
+                disabled={authBusy}
+              >
+                {authBusy
+                  ? 'DERIVING KEYS...'
+                  : isFirstSetup
+                  ? 'PROVISION OWNER & START ->'
+                  : authMode === 'login'
+                  ? 'UNLOCK SESSION ->'
+                  : 'VERIFY INVITE & JOIN ->'}
+              </button>
+            </form>
+
+            {identity && (
+              <div style={{ marginTop: 18 }}>
+                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: '#62626d' }}>
+                  LOCAL DEVICE KEY FINGERPRINT (SHA-256)
+                </div>
+                <div className="mono-box">{identity.fingerprint}</div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     );
   }
 
-  // Render 3-Pane Sovereign Workspace
+  // --- Main Tactical Shell ---
   return (
-    <div className="workspace">
-      {/* Left Sidebar */}
-      <aside className="sidebar">
-        <div className="sidebar-header">
-          <div className="brand-row">
-            <div className="brand-title" style={{ fontSize: 21 }}>
-              Dev<span>Bunker</span>
-            </div>
-            <span className="pill-emerald">{nodeStatus?.database_driver || 'sqlite'}</span>
+    <div className="app-shell">
+      {/* Top Global Command Bar */}
+      <header className="topbar">
+        <div className="topbar-left">
+          <div className="brand-mark">
+            <span className="brand-sq" />
+            <span>DEVBUNKER</span>
           </div>
-          <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 4 }}>
-            100% Local | Air-Gap Ready
-          </div>
-        </div>
-
-        <div className="sidebar-section">
-          <div className="section-label">
-            <span>Encrypted Channels</span>
+          <nav className="nav-tabs">
             <button
               type="button"
-              className="btn-secondary"
-              style={{ padding: '2px 8px' }}
-              onClick={() => setNewChannelOpen((v) => !v)}
+              className={`nav-tab ${activeTab === 'messenger' ? 'active' : ''}`}
+              onClick={() => setActiveTab('messenger')}
             >
-              + New
+              [01 // MESSENGER]
             </button>
-          </div>
-
-          {newChannelOpen && (
-            <form onSubmit={handleCreateChannel} className="info-card" style={{ marginBottom: 10 }}>
-              <div className="field" style={{ marginBottom: 8 }}>
-                <input
-                  className="input"
-                  placeholder="channel-slug"
-                  value={newChannelSlug}
-                  onChange={(e) => setNewChannelSlug(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="field" style={{ marginBottom: 8 }}>
-                <input
-                  className="input"
-                  placeholder="Topic or linked repo"
-                  value={newChannelTopic}
-                  onChange={(e) => setNewChannelTopic(e.target.value)}
-                />
-              </div>
-              <div className="field" style={{ marginBottom: 8 }}>
-                <select
-                  className="input"
-                  value={newChannelKind}
-                  onChange={(e) => setNewChannelKind(e.target.value as 'team' | 'repo')}
-                >
-                  <option value="repo">Code / Repo Channel</option>
-                  <option value="team">Team Channel</option>
-                </select>
-              </div>
-              <button type="submit" className="btn-primary" style={{ padding: '7px 10px' }}>
-                Create E2EE Room
-              </button>
-            </form>
-          )}
-
-          {channels.map((ch) => (
-            <button
-              key={ch.id}
-              type="button"
-              className={`ch-item ${ch.id === activeChannelId ? 'active' : ''}`}
-              onClick={() => setActiveChannelId(ch.id)}
-            >
-              <span>
-                {ch.kind === 'repo' ? 'repo/' : '# '}
-                {ch.slug}
-              </span>
-              <span className="e2e-mini">E2EE</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="sidebar-section">
-          <div className="section-label">
-            <span>Team ({users.length})</span>
             <button
               type="button"
-              className="btn-secondary"
-              style={{ padding: '2px 8px' }}
-              onClick={handleGenerateInvite}
+              className={`nav-tab ${activeTab === 'forge' ? 'active' : ''}`}
+              onClick={() => setActiveTab('forge')}
             >
-              + Invite
+              [02 // GIT FORGE ({repos.length})]
             </button>
-          </div>
-
-          {latestInvite && (
-            <div className="fp-box" style={{ marginBottom: 8 }}>
-              Invite: <strong>{latestInvite}</strong>
-            </div>
-          )}
-
-          {users.map((u) => {
-            const isOnline = onlineUserIds.includes(u.id);
-            return (
-              <div key={u.id} className="user-row">
-                <span className={`dot ${isOnline ? 'online' : ''}`} />
-                <span>
-                  {u.display_name} <small style={{ color: '#64748b' }}>@{u.username}</small>
-                </span>
-              </div>
-            );
-          })}
+            <button
+              type="button"
+              className={`nav-tab ${activeTab === 'access' ? 'active' : ''}`}
+              onClick={() => setActiveTab('access')}
+            >
+              [03 // ACCESS &amp; SSH]
+            </button>
+          </nav>
         </div>
 
-        <div className="sidebar-footer">
-          <div>
-            <strong>@{currentUser.username}</strong>
-            <div style={{ fontSize: 11, color: '#64748b' }}>Role: {currentUser.role}</div>
-          </div>
-          <button type="button" className="btn-secondary" onClick={handleLogout}>
-            Lock
+        <div className="topbar-right">
+          <span className="tag tag-ok">E2EE // AES-256-GCM</span>
+          <span>DB:{(nodeStatus?.database_driver || 'sqlite').toUpperCase()}</span>
+          <span>SSH::{nodeStatus?.git_ssh_port || 2222}</span>
+          <span style={{ color: '#ededf0' }}>@{currentUser.username}</span>
+          <button type="button" className="btn" style={{ padding: '3px 8px' }} onClick={handleLogout}>
+            LOCK
           </button>
         </div>
-      </aside>
+      </header>
 
-      {/* Center Encrypted Code-Native Messenger */}
-      <main className="chat-pane">
-        <header className="chat-header">
-          <div className="chat-title-group">
-            <h2>
-              {activeChannel ? `#${activeChannel.slug}` : 'Select a channel'}
-            </h2>
-            <div className="chat-topic">
-              {activeChannel?.topic || 'End-to-End Encrypted engineering channel'}
-            </div>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            {statusToast && (
-              <span style={{ fontSize: 12, color: '#6ee7b7' }}>{statusToast}</span>
-            )}
-            <span className="pill-emerald">
-              Epoch #{activeChannel?.current_epoch || 1} | AES-256-GCM
-            </span>
-          </div>
-        </header>
+      {/* Tab 01: Code-Native E2EE Messenger */}
+      {activeTab === 'messenger' && (
+        <div className="messenger-grid">
+          <aside className="left-rail">
+            <div className="rail-block">
+              <div className="rail-head">
+                <span>Channels ({channels.length})</span>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '2px 6px', fontSize: 10 }}
+                  onClick={() => setNewChannelOpen((v) => !v)}
+                >
+                  + NEW
+                </button>
+              </div>
 
-        <section className="msg-list">
-          {messages.length === 0 && (
-            <div className="info-card" style={{ maxWidth: 560, margin: 'auto', textAlign: 'center' }}>
-              <h3>Zero-Knowledge E2EE Channel Ready</h3>
-              <p style={{ fontSize: 13.5, color: '#94a3b8', lineHeight: 1.55 }}>
-                Messages and code snippets in <strong>#{activeChannel?.slug}</strong> are encrypted
-                on your device before transmission. The DevBunker server stores only authenticated
-                ciphertext envelopes.
-              </p>
-            </div>
-          )}
+              {newChannelOpen && (
+                <form onSubmit={handleCreateChannel} style={{ marginBottom: 10 }}>
+                  <input
+                    className="input mono"
+                    style={{ marginBottom: 6 }}
+                    placeholder="slug (e.g. backend-core)"
+                    value={newChannelSlug}
+                    onChange={(e) => setNewChannelSlug(e.target.value)}
+                    required
+                  />
+                  <input
+                    className="input"
+                    style={{ marginBottom: 6 }}
+                    placeholder="Topic"
+                    value={newChannelTopic}
+                    onChange={(e) => setNewChannelTopic(e.target.value)}
+                  />
+                  <select
+                    className="input mono"
+                    style={{ marginBottom: 6 }}
+                    value={newChannelKind}
+                    onChange={(e) => setNewChannelKind(e.target.value as 'team' | 'repo')}
+                  >
+                    <option value="repo">TYPE: REPO CHANNEL</option>
+                    <option value="team">TYPE: TEAM CHANNEL</option>
+                  </select>
+                  <button type="submit" className="btn btn-solid" style={{ width: '100%' }}>
+                    CREATE CHANNEL
+                  </button>
+                </form>
+              )}
 
-          {messages.map((item) => {
-            const showRaw = Boolean(expandedCipherIds[item.wire.id]);
-            const timeStr = new Date(item.wire.created_at).toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-            });
-
-            return (
-              <article key={item.wire.id} className="msg-card">
-                <div className="msg-meta">
-                  <span className="msg-author">
-                    {item.wire.sender_display_name} (@{item.wire.sender_username})
+              {channels.map((ch) => (
+                <button
+                  key={ch.id}
+                  type="button"
+                  className={`nav-row ${ch.id === activeChannelId ? 'active' : ''}`}
+                  onClick={() => setActiveChannelId(ch.id)}
+                >
+                  <span>
+                    {ch.kind === 'repo' ? 'git/' : '#'}
+                    {ch.slug}
                   </span>
-                  <div className="msg-badges">
-                    <span>#{item.wire.seq_id}</span>
-                    <span>{timeStr}</span>
-                    {item.signatureVerified && (
-                      <span className="verified-tag">[Signed & Verified]</span>
+                  <span style={{ fontSize: 10, color: '#62626d' }}>E{ch.current_epoch}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="rail-block">
+              <div className="rail-head">
+                <span>Git Repositories</span>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '2px 6px', fontSize: 10 }}
+                  onClick={() => {
+                    setNewRepoOpen(true);
+                    setActiveTab('forge');
+                  }}
+                >
+                  + REPO
+                </button>
+              </div>
+              {repos.length === 0 && (
+                <div style={{ fontSize: 11, color: '#62626d', padding: '2px 4px' }}>
+                  No bare repos yet. Click + REPO or Push to Repo on any code block.
+                </div>
+              )}
+              {repos.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  className="nav-row"
+                  onClick={() => {
+                    setActiveRepoSlug(r.slug);
+                    setActiveRef(r.default_branch || 'main');
+                    setActiveTab('forge');
+                  }}
+                >
+                  <span>{r.slug}.git</span>
+                  <span style={{ fontSize: 10, color: '#eab308' }}>
+                    {r.head_commit?.short_sha || 'EMPTY'}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <div className="rail-block" style={{ borderBottom: 'none' }}>
+              <div className="rail-head">
+                <span>Roster ({users.length})</span>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '2px 6px', fontSize: 10 }}
+                  onClick={handleGenerateInvite}
+                >
+                  + INVITE
+                </button>
+              </div>
+              {latestInvite && (
+                <div className="mono-box" style={{ marginBottom: 8, color: '#4ade80' }}>
+                  TOKEN: {latestInvite}
+                </div>
+              )}
+              {users.map((u) => (
+                <div key={u.id} className="member-item">
+                  <span>
+                    <span className={`status-led ${onlineUserIds.includes(u.id) ? 'on' : ''}`} />
+                    @{u.username}
+                  </span>
+                  <span style={{ color: '#62626d', fontSize: 10 }}>{u.role.toUpperCase()}</span>
+                </div>
+              ))}
+            </div>
+          </aside>
+
+          {/* Center Stream */}
+          <main className="stream-col">
+            <div className="stream-header">
+              <div className="stream-title">
+                <h2>
+                  {activeChannel ? `// ${activeChannel.slug}` : '// SELECT CHANNEL'}
+                </h2>
+                <span className="stream-topic">{activeChannel?.topic}</span>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                {linkedRepoForChannel && (
+                  <button
+                    type="button"
+                    className="btn btn-tactical"
+                    onClick={() => {
+                      setActiveRepoSlug(linkedRepoForChannel.slug);
+                      setActiveTab('forge');
+                    }}
+                  >
+                    REPO: {linkedRepoForChannel.slug}.git -&gt;
+                  </button>
+                )}
+                <span className="tag">EPOCH #{activeChannel?.current_epoch || 1}</span>
+              </div>
+            </div>
+
+            <div className="stream-log">
+              {messages.length === 0 && (
+                <div style={{ padding: '28px 20px', fontFamily: 'var(--font-mono)', color: '#62626d', fontSize: 12 }}>
+                  [CHANNEL READY] Zero-knowledge E2EE active. Attach code or diffs with [+ CODE] and commit straight to Git via [PUSH TO REPO].
+                </div>
+              )}
+
+              {messages.map((item) => {
+                const msgId = item.wire.id;
+                const showRaw = Boolean(expandedCipherIds[msgId]);
+                const code = item.decrypted?.code;
+                const sync = item.decrypted?.gitSync;
+                const isDiff =
+                  Boolean(code) &&
+                  (code!.language === 'diff' ||
+                    code!.filename.endsWith('.diff') ||
+                    code!.filename.endsWith('.patch'));
+                const timeStr = new Date(item.wire.created_at).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                  hour12: false,
+                });
+
+                return (
+                  <div key={msgId} className="log-entry">
+                    <div className="log-head">
+                      <div className="log-sender">
+                        <span className="log-time">{timeStr}</span>
+                        <span className="log-handle">@{item.wire.sender_username}</span>
+                        {item.signatureVerified && (
+                          <span style={{ color: '#4ade80', fontSize: 10 }}>[SIG:OK]</span>
+                        )}
+                      </div>
+                      <div className="log-actions">
+                        <span style={{ color: '#62626d', fontSize: 10.5 }}>
+                          SEQ:{item.wire.seq_id}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ padding: '1px 6px', fontSize: 10 }}
+                          onClick={() =>
+                            setExpandedCipherIds((prev) => ({ ...prev, [msgId]: !prev[msgId] }))
+                          }
+                        >
+                          {showRaw ? 'HIDE RAW' : 'RAW'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {item.decryptError ? (
+                      <div className="log-body" style={{ color: '#f87171', fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+                        [DECRYPT ERR: {item.decryptError}]
+                      </div>
+                    ) : (
+                      <>
+                        {item.decrypted?.text && (
+                          <div className="log-body">{item.decrypted.text}</div>
+                        )}
+
+                        {code && (
+                          <div className="code-frame">
+                            <div className="code-bar">
+                              <span>
+                                <strong>{code.filename}</strong>{' '}
+                                <span style={{ color: '#62626d' }}>[{code.language}]</span>
+                              </span>
+                              <div style={{ display: 'flex', gap: 6 }}>
+                                <button
+                                  type="button"
+                                  className="btn"
+                                  style={{ padding: '2px 8px', fontSize: 10.5 }}
+                                  onClick={() => {
+                                    void navigator.clipboard?.writeText(code.content);
+                                    setSysNotice('SNIPPET COPIED');
+                                  }}
+                                >
+                                  COPY
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-tactical"
+                                  style={{ padding: '2px 9px', fontSize: 10.5 }}
+                                  onClick={() => openPushDrawer(msgId, code)}
+                                >
+                                  PUSH TO REPO -&gt;
+                                </button>
+                              </div>
+                            </div>
+
+                            {renderMonospaceCodeBlock(code.content, isDiff)}
+
+                            {pushDrawerMsgId === msgId && (
+                              <div className="push-drawer">
+                                <div>
+                                  <label style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: '#9e9ea9' }}>
+                                    TARGET REPOSITORY
+                                  </label>
+                                  {repos.length > 0 ? (
+                                    <select
+                                      className="input mono"
+                                      value={pushRepoSlug}
+                                      onChange={(e) => setPushRepoSlug(e.target.value)}
+                                    >
+                                      {repos.map((r) => (
+                                        <option key={r.id} value={r.slug}>
+                                          {r.slug}.git
+                                        </option>
+                                      ))}
+                                    </select>
+                                  ) : (
+                                    <input
+                                      className="input mono"
+                                      placeholder="core-repo (auto-init)"
+                                      value={pushRepoSlug}
+                                      onChange={(e) => setPushRepoSlug(e.target.value)}
+                                    />
+                                  )}
+                                </div>
+
+                                <div>
+                                  <label style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: '#9e9ea9' }}>
+                                    BRANCH &amp; MODE
+                                  </label>
+                                  <div style={{ display: 'flex', gap: 4 }}>
+                                    <input
+                                      className="input mono"
+                                      value={pushBranch}
+                                      onChange={(e) => setPushBranch(e.target.value)}
+                                      placeholder="main"
+                                    />
+                                    <select
+                                      className="input mono"
+                                      style={{ width: 92 }}
+                                      value={pushMode}
+                                      onChange={(e) => setPushMode(e.target.value as 'file' | 'patch')}
+                                    >
+                                      <option value="file">FILE</option>
+                                      <option value="patch">PATCH</option>
+                                    </select>
+                                  </div>
+                                </div>
+
+                                <div>
+                                  <label style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: '#9e9ea9' }}>
+                                    {pushMode === 'file' ? 'REPO FILE PATH' : 'UNIFIED GIT APPLY'}
+                                  </label>
+                                  <input
+                                    className="input mono"
+                                    disabled={pushMode === 'patch'}
+                                    value={pushMode === 'file' ? pushFilePath : '(paths read from diff)'}
+                                    onChange={(e) => setPushFilePath(e.target.value)}
+                                  />
+                                </div>
+
+                                <div style={{ gridColumn: '1 / -1', display: 'flex', gap: 8 }}>
+                                  <input
+                                    className="input mono"
+                                    placeholder="Commit message..."
+                                    value={pushCommitMsg}
+                                    onChange={(e) => setPushCommitMsg(e.target.value)}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="btn btn-solid"
+                                    disabled={pushBusy}
+                                    onClick={() => void handlePushCodeToRepo(code)}
+                                  >
+                                    {pushBusy ? 'COMMITTING...' : 'COMMIT & SYNC ->'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {sync && (
+                          <div className="git-sync-banner">
+                            <div>
+                              <span style={{ color: '#facc15', fontWeight: 700 }}>
+                                [GIT // SYNC]
+                              </span>{' '}
+                              <span>
+                                {sync.repoSlug}.git ({sync.branch}) @{' '}
+                                <strong>{sync.shortSha}</strong> - {sync.subject}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn"
+                              onClick={() =>
+                                void inspectCommitInForge(sync.repoSlug, sync.sha, sync.branch)
+                              }
+                            >
+                              INSPECT DIFF -&gt;
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                    {showRaw && (
+                      <div className="cipher-dump">
+                        <div>CIPHERTEXT (AES-256-GCM): {item.wire.ciphertext_envelope}</div>
+                        <div style={{ marginTop: 4 }}>
+                          SIGNATURE (ECDSA-P256): {item.wire.signature_b64}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              <div ref={msgEndRef} />
+            </div>
+
+            <form className="composer-dock" onSubmit={handleSendMessage}>
+              {attachCodeOpen && (
+                <div className="snippet-dock">
+                  <div className="snippet-controls">
+                    <input
+                      className="input mono"
+                      style={{ maxWidth: 240 }}
+                      value={codeFilename}
+                      onChange={(e) => setCodeFilename(e.target.value)}
+                      placeholder="pkg/server/router.go"
+                    />
+                    <select
+                      className="input mono"
+                      style={{ maxWidth: 130 }}
+                      value={codeLang}
+                      onChange={(e) => setCodeLang(e.target.value)}
+                    >
+                      {CODE_LANGUAGES.map((l) => (
+                        <option key={l} value={l}>
+                          {l.toUpperCase()}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => setAttachCodeOpen(false)}
+                    >
+                      CLOSE
+                    </button>
+                  </div>
+                  <textarea
+                    className="input mono"
+                    style={{ minHeight: 110, resize: 'vertical' }}
+                    placeholder="Paste source file or unified diff..."
+                    value={codeContent}
+                    onChange={(e) => setCodeContent(e.target.value)}
+                  />
+                </div>
+              )}
+
+              <div className="composer-bar">
+                <button
+                  type="button"
+                  className={`btn ${attachCodeOpen ? 'btn-tactical' : ''}`}
+                  style={{ height: 38 }}
+                  onClick={() => setAttachCodeOpen((v) => !v)}
+                >
+                  {attachCodeOpen ? '[- CODE]' : '[+ CODE]'}
+                </button>
+                <textarea
+                  className="composer-input"
+                  placeholder={`Transmit encrypted message to //${activeChannel?.slug || 'channel'} (Enter to send)...`}
+                  value={draftText}
+                  onChange={(e) => setDraftText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleSendMessage(e as unknown as FormEvent);
+                    }
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="btn btn-solid"
+                  style={{ height: 38, padding: '0 16px' }}
+                  disabled={sending}
+                >
+                  {sending ? 'ENCRYPTING' : 'SEND ->'}
+                </button>
+              </div>
+            </form>
+          </main>
+
+          {/* Right Telemetry & Crypto Inspector */}
+          <aside className="right-rail">
+            <div className="rail-block">
+              <div className="rail-head">
+                <span>Node Telemetry</span>
+              </div>
+              <table className="spec-table">
+                <tbody>
+                  <tr>
+                    <td>VERSION</td>
+                    <td>v{nodeStatus?.version}</td>
+                  </tr>
+                  <tr>
+                    <td>DB_DRIVER</td>
+                    <td style={{ color: '#4ade80' }}>{nodeStatus?.database_driver}</td>
+                  </tr>
+                  <tr>
+                    <td>MEDIA_STORE</td>
+                    <td>{nodeStatus?.media_driver}</td>
+                  </tr>
+                  <tr>
+                    <td>REPOSITORIES</td>
+                    <td>{repos.length}</td>
+                  </tr>
+                  <tr>
+                    <td>CIPHERTEXTS</td>
+                    <td>{nodeStatus?.encrypted_messages ?? 0}</td>
+                  </tr>
+                  <tr>
+                    <td>HEAP_MEM</td>
+                    <td>{(nodeStatus?.memory_alloc_mb ?? 0).toFixed(1)} MB</td>
+                  </tr>
+                  <tr>
+                    <td>OUTBOUND</td>
+                    <td style={{ color: '#facc15' }}>0.0 KB (AIR-GAP)</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div className="rail-block" style={{ borderBottom: 'none' }}>
+              <div className="rail-head">
+                <span>Verified Endpoints ({channelDevices.length})</span>
+              </div>
+              {channelDevices.map((d) => (
+                <div key={d.id} style={{ marginBottom: 8 }}>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11 }}>
+                    @{d.username || 'user'}{' '}
+                    <span style={{ color: '#62626d' }}>[{d.label}]</span>
+                  </div>
+                  <div className="mono-box">{d.fingerprint}</div>
+                </div>
+              ))}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Tab 02: Local Git Forge */}
+      {activeTab === 'forge' && (
+        <div className="forge-grid">
+          <aside className="left-rail">
+            <div className="rail-block" style={{ borderBottom: 'none' }}>
+              <div className="rail-head">
+                <span>Bare Repositories</span>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '2px 6px', fontSize: 10 }}
+                  onClick={() => setNewRepoOpen((v) => !v)}
+                >
+                  + NEW
+                </button>
+              </div>
+
+              {newRepoOpen && (
+                <form onSubmit={handleCreateRepo} style={{ marginBottom: 12 }}>
+                  <input
+                    className="input mono"
+                    style={{ marginBottom: 6 }}
+                    placeholder="repo-slug"
+                    value={newRepoSlug}
+                    onChange={(e) => setNewRepoSlug(e.target.value)}
+                    required
+                  />
+                  <input
+                    className="input"
+                    style={{ marginBottom: 6 }}
+                    placeholder="Description"
+                    value={newRepoDesc}
+                    onChange={(e) => setNewRepoDesc(e.target.value)}
+                  />
+                  <button type="submit" className="btn btn-solid" style={{ width: '100%' }}>
+                    INIT BARE REPO
+                  </button>
+                </form>
+              )}
+
+              {repos.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  className={`nav-row ${r.slug === activeRepoSlug ? 'active' : ''}`}
+                  onClick={() => {
+                    setActiveRepoSlug(r.slug);
+                    setActiveRef(r.default_branch || 'main');
+                    setTreePath('');
+                    setViewingBlob(null);
+                    setSelectedCommit(null);
+                  }}
+                >
+                  <span>{r.slug}.git</span>
+                  <span style={{ fontSize: 10, color: '#eab308' }}>
+                    {r.head_commit?.short_sha || 'INIT'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </aside>
+
+          <main className="forge-main">
+            {!activeRepo ? (
+              <div style={{ fontFamily: 'var(--font-mono)', color: '#62626d' }}>
+                No repository selected. Click [+ NEW] on the left rail to initialize a local bare Git repository.
+              </div>
+            ) : (
+              <>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <div>
+                    <h2 style={{ fontFamily: 'var(--font-mono)', fontSize: 18 }}>
+                      repo // {activeRepo.slug}.git
+                    </h2>
+                    <div style={{ color: '#9e9ea9', fontSize: 12.5, marginTop: 3 }}>
+                      {activeRepo.description || 'Local sovereign bare Git repository'}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    {activeRepo.linked_channel_id && (
+                      <button
+                        type="button"
+                        className="btn btn-tactical"
+                        onClick={() => {
+                          setActiveChannelId(activeRepo.linked_channel_id);
+                          setActiveTab('messenger');
+                        }}
+                      >
+                        OPEN E2EE CHANNEL -&gt;
+                      </button>
                     )}
                     <button
                       type="button"
-                      className="btn-secondary"
-                      style={{ padding: '2px 7px', fontSize: 10.5 }}
-                      onClick={() =>
-                        setExpandedCipherIds((prev) => ({
-                          ...prev,
-                          [item.wire.id]: !prev[item.wire.id],
-                        }))
-                      }
+                      className="btn btn-solid"
+                      onClick={() => setForgeSubView('newfile')}
                     >
-                      {showRaw ? 'Hide Ciphertext' : 'Inspect Ciphertext'}
+                      + COMMIT FILE
                     </button>
                   </div>
                 </div>
 
-                {item.decryptError ? (
-                  <div style={{ fontSize: 13, color: '#fca5a5' }}>{item.decryptError}</div>
-                ) : (
+                {/* Clone URLs */}
+                <div className="clone-strip">
+                  <div className="clone-box">
+                    <div className="clone-label">Git Smart HTTP Clone / Push</div>
+                    <div className="clone-cmd">
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        git clone {activeRepo.http_clone_url}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '2px 7px', fontSize: 10 }}
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(`git clone ${activeRepo.http_clone_url}`);
+                          setSysNotice('HTTP CLONE COPIED');
+                        }}
+                      >
+                        COPY
+                      </button>
+                    </div>
+                  </div>
+                  <div className="clone-box">
+                    <div className="clone-label">Built-In SSH Clone / Push</div>
+                    <div className="clone-cmd">
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        git clone {activeRepo.ssh_clone_url}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '2px 7px', fontSize: 10 }}
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(`git clone ${activeRepo.ssh_clone_url}`);
+                          setSysNotice('SSH CLONE COPIED');
+                        }}
+                      >
+                        COPY
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Branch & Subview Controls */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className={`btn ${forgeSubView === 'tree' ? 'btn-solid' : ''}`}
+                      onClick={() => {
+                        setForgeSubView('tree');
+                        setSelectedCommit(null);
+                      }}
+                    >
+                      FILES &amp; TREE
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn ${forgeSubView === 'commits' ? 'btn-solid' : ''}`}
+                      onClick={() => {
+                        setForgeSubView('commits');
+                        setSelectedCommit(null);
+                      }}
+                    >
+                      COMMITS ({repoCommits.length})
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: '#62626d' }}>
+                      BRANCH:
+                    </span>
+                    <select
+                      className="input mono"
+                      style={{ width: 160, padding: '5px 8px' }}
+                      value={activeRef}
+                      onChange={(e) => {
+                        setActiveRef(e.target.value);
+                        setTreePath('');
+                        setViewingBlob(null);
+                      }}
+                    >
+                      {(activeRepo.branches.length > 0
+                        ? activeRepo.branches
+                        : [{ name: activeRepo.default_branch || 'main', short_sha: '', updated_at: 0 }]
+                      ).map((b) => (
+                        <option key={b.name} value={b.name}>
+                          {b.name} {b.short_sha ? `(${b.short_sha})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Subview: Direct Web File Commit */}
+                {forgeSubView === 'newfile' && (
+                  <form onSubmit={handleWebDirectCommit} className="code-frame" style={{ marginLeft: 0, padding: 14 }}>
+                    <div className="field">
+                      <label>File Path in {activeRepo.slug}.git ({activeRef})</label>
+                      <input
+                        className="input mono"
+                        value={webCommitPath}
+                        onChange={(e) => setWebCommitPath(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className="field">
+                      <label>File Contents</label>
+                      <textarea
+                        className="input mono"
+                        style={{ minHeight: 200, resize: 'vertical' }}
+                        value={webCommitContent}
+                        onChange={(e) => setWebCommitContent(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        className="input mono"
+                        value={webCommitMsg}
+                        onChange={(e) => setWebCommitMsg(e.target.value)}
+                        placeholder="Commit message"
+                        required
+                      />
+                      <button type="submit" className="btn btn-solid">
+                        COMMIT TO {activeRef.toUpperCase()} -&gt;
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Subview: Tree & Blob */}
+                {forgeSubView === 'tree' && (
                   <>
-                    {item.decrypted?.text && (
-                      <div className="msg-text">{item.decrypted.text}</div>
+                    {treePath && (
+                      <div style={{ marginBottom: 8, fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+                        <button
+                          type="button"
+                          className="link-btn"
+                          onClick={() => {
+                            setTreePath('');
+                            setViewingBlob(null);
+                          }}
+                        >
+                          {activeRepo.slug}
+                        </button>
+                        {' / '}
+                        <span>{treePath}</span>
+                      </div>
                     )}
-                    {item.decrypted?.code && renderCodeContent(item.decrypted.code)}
+
+                    {viewingBlob ? (
+                      <div className="code-frame" style={{ marginLeft: 0 }}>
+                        <div className="code-bar">
+                          <span>{viewingBlob.path}</span>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => setViewingBlob(null)}
+                          >
+                            BACK TO TREE
+                          </button>
+                        </div>
+                        {renderMonospaceCodeBlock(viewingBlob.content, false)}
+                      </div>
+                    ) : treeEntries.length === 0 ? (
+                      <div style={{ padding: 20, border: '1px solid var(--line)', fontFamily: 'var(--font-mono)', fontSize: 12, color: '#9e9ea9' }}>
+                        Repository branch <strong>{activeRef}</strong> has no commits yet. Push via{' '}
+                        <code>git push</code>, click <strong>+ COMMIT FILE</strong> above, or use{' '}
+                        <strong>PUSH TO REPO</strong> on any code snippet in Messenger.
+                      </div>
+                    ) : (
+                      <table className="tree-table">
+                        <thead>
+                          <tr>
+                            <th>Type</th>
+                            <th>Name</th>
+                            <th>Mode</th>
+                            <th style={{ textAlign: 'right' }}>Size</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {treeEntries.map((entry) => (
+                            <tr key={entry.path}>
+                              <td style={{ width: 64, color: entry.type === 'tree' ? '#facc15' : '#62626d' }}>
+                                {entry.type === 'tree' ? '[DIR]' : '[FILE]'}
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="link-btn"
+                                  onClick={() => void handleOpenTreeEntry(entry)}
+                                >
+                                  {entry.name}
+                                  {entry.type === 'tree' ? '/' : ''}
+                                </button>
+                              </td>
+                              <td style={{ width: 90, color: '#62626d' }}>{entry.mode}</td>
+                              <td style={{ width: 100, textAlign: 'right', color: '#9e9ea9' }}>
+                                {entry.type === 'blob' ? `${entry.size} B` : '-'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
                   </>
                 )}
 
-                {showRaw && (
-                  <div className="raw-envelope">
-                    <div>
-                      <strong>Server DB Ciphertext (AES-256-GCM):</strong>{' '}
-                      {item.wire.ciphertext_envelope}
+                {/* Subview: Commits & Unified Diff */}
+                {forgeSubView === 'commits' && (
+                  <>
+                    {selectedCommit ? (
+                      <div className="code-frame" style={{ marginLeft: 0 }}>
+                        <div className="code-bar">
+                          <div>
+                            <strong style={{ color: '#facc15' }}>{selectedCommit.short_sha}</strong>{' '}
+                            - {selectedCommit.subject} (by {selectedCommit.author_name})
+                          </div>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => setSelectedCommit(null)}
+                          >
+                            ALL COMMITS
+                          </button>
+                        </div>
+                        {renderMonospaceCodeBlock(selectedCommit.patch || '(empty diff)', true)}
+                      </div>
+                    ) : (
+                      <table className="tree-table">
+                        <thead>
+                          <tr>
+                            <th>SHA</th>
+                            <th>Subject</th>
+                            <th>Author</th>
+                            <th style={{ textAlign: 'right' }}>Time</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {repoCommits.map((c) => (
+                            <tr key={c.sha}>
+                              <td style={{ width: 95 }}>
+                                <button
+                                  type="button"
+                                  className="link-btn"
+                                  style={{ color: '#facc15' }}
+                                  onClick={() =>
+                                    void inspectCommitInForge(activeRepo.slug, c.sha, activeRef)
+                                  }
+                                >
+                                  {c.short_sha}
+                                </button>
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="link-btn"
+                                  onClick={() =>
+                                    void inspectCommitInForge(activeRepo.slug, c.sha, activeRef)
+                                  }
+                                >
+                                  {c.subject}
+                                </button>
+                              </td>
+                              <td style={{ width: 150, color: '#9e9ea9' }}>{c.author_name}</td>
+                              <td style={{ width: 160, textAlign: 'right', color: '#62626d' }}>
+                                {new Date(c.timestamp * 1000).toLocaleString()}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+          </main>
+        </div>
+      )}
+
+      {/* Tab 03: Access, SSH Keys & Encrypted Key Vault */}
+      {activeTab === 'access' && (
+        <main className="forge-main" style={{ maxWidth: 920 }}>
+          <h2 style={{ fontFamily: 'var(--font-mono)', fontSize: 16, marginBottom: 16 }}>
+            // SECURITY, SSH TRANSPORT &amp; E2EE VAULT
+          </h2>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18 }}>
+            <div style={{ border: '1px solid var(--line)', background: 'var(--bg-1)', padding: 16 }}>
+              <div className="rail-head" style={{ padding: '0 0 10px' }}>
+                <span>Git SSH Public Keys (Port {nodeStatus?.git_ssh_port || 2222})</span>
+              </div>
+              <form onSubmit={handleAddSSHKey} style={{ marginBottom: 14 }}>
+                <div className="field">
+                  <label>Key Label</label>
+                  <input
+                    className="input mono"
+                    placeholder="Workstation Ed25519"
+                    value={newSshTitle}
+                    onChange={(e) => setNewSshTitle(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>OpenSSH Public Key (ssh-ed25519 / ssh-rsa)</label>
+                  <textarea
+                    className="input mono"
+                    style={{ minHeight: 74 }}
+                    placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... user@host"
+                    value={newSshPub}
+                    onChange={(e) => setNewSshPub(e.target.value)}
+                    required
+                  />
+                </div>
+                <button type="submit" className="btn btn-solid">
+                  REGISTER SSH KEY
+                </button>
+              </form>
+
+              {sshKeys.map((k) => (
+                <div
+                  key={k.id}
+                  style={{
+                    padding: '8px 10px',
+                    border: '1px solid var(--line)',
+                    background: 'var(--bg-0)',
+                    marginBottom: 6,
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 12, fontWeight: 700 }}>
+                      {k.title}
                     </div>
-                    <div style={{ marginTop: 4 }}>
-                      <strong>Device Signature (ECDSA-SHA256):</strong> {item.wire.signature_b64}
+                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: '#62626d' }}>
+                      {k.fingerprint}
                     </div>
                   </div>
-                )}
-              </article>
-            );
-          })}
-          <div ref={msgEndRef} />
-        </section>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => void handleDeleteSSHKey(k.id)}
+                  >
+                    REVOKE
+                  </button>
+                </div>
+              ))}
+            </div>
 
-        <form className="composer" onSubmit={handleSendMessage}>
-          {attachCodeOpen && (
-            <div className="snippet-editor">
-              <div className="snippet-bar">
-                <input
-                  className="input"
-                  style={{ maxWidth: 220, padding: '6px 9px', fontSize: 12.5 }}
-                  value={codeFilename}
-                  onChange={(e) => setCodeFilename(e.target.value)}
-                  placeholder="internal/storage/sqlite.go"
-                />
-                <select
-                  className="input"
-                  style={{ maxWidth: 140, padding: '6px 9px', fontSize: 12.5 }}
-                  value={codeLang}
-                  onChange={(e) => setCodeLang(e.target.value)}
-                >
-                  {CODE_LANGUAGES.map((lang) => (
-                    <option key={lang} value={lang}>
-                      {lang}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setAttachCodeOpen(false)}
-                >
-                  Remove Snippet
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+              <div style={{ border: '1px solid var(--line)', background: 'var(--bg-1)', padding: 16 }}>
+                <div className="rail-head" style={{ padding: '0 0 10px' }}>
+                  <span>Team Invite Tokens</span>
+                </div>
+                <p style={{ color: '#9e9ea9', fontSize: 12.5, marginBottom: 10 }}>
+                  Generate single/multi-use invite tokens for teammates to join this node.
+                </p>
+                <button type="button" className="btn btn-tactical" onClick={handleGenerateInvite}>
+                  GENERATE INVITE TOKEN
                 </button>
+                {latestInvite && (
+                  <div className="mono-box" style={{ marginTop: 10, color: '#4ade80' }}>
+                    {latestInvite}
+                  </div>
+                )}
               </div>
-              <textarea
-                className="code-textarea"
-                placeholder="Paste code or unified diff (+ / - lines)..."
-                value={codeContent}
-                onChange={(e) => setCodeContent(e.target.value)}
-              />
-            </div>
-          )}
 
-          <div className="composer-row">
-            <button
-              type="button"
-              className="btn-secondary"
-              style={{ height: 44 }}
-              onClick={() => setAttachCodeOpen((v) => !v)}
-            >
-              {attachCodeOpen ? 'Hide Code' : '+ Code / Diff'}
-            </button>
-            <textarea
-              className="msg-textarea"
-              placeholder={`Send E2EE message to #${activeChannel?.slug || 'channel'} (Enter to send, Shift+Enter for newline)...`}
-              value={draftText}
-              onChange={(e) => setDraftText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleSendMessage(e as unknown as FormEvent);
-                }
-              }}
-            />
-            <button
-              type="submit"
-              className="btn-primary"
-              style={{ width: 'auto', height: 44, padding: '0 20px' }}
-              disabled={sending}
-            >
-              {sending ? 'Encrypting...' : 'Send E2EE'}
-            </button>
-          </div>
-        </form>
-      </main>
-
-      {/* Right Crypto & Node Inspector */}
-      <aside className="inspector-pane">
-        <div className="info-card">
-          <h3>Bunker Node Status</h3>
-          <div className="kv-row">
-            <span>Version</span>
-            <span>{nodeStatus?.version || '0.1.0-mvp'}</span>
-          </div>
-          <div className="kv-row">
-            <span>DB Engine</span>
-            <span style={{ color: '#6ee7b7' }}>{nodeStatus?.database_driver}</span>
-          </div>
-          <div className="kv-row">
-            <span>Media Store</span>
-            <span>{nodeStatus?.media_driver}</span>
-          </div>
-          <div className="kv-row">
-            <span>Ciphertexts</span>
-            <span>{nodeStatus?.encrypted_messages ?? 0}</span>
-          </div>
-          <div className="kv-row">
-            <span>Server RAM</span>
-            <span>{(nodeStatus?.memory_alloc_mb ?? 0).toFixed(1)} MB</span>
-          </div>
-          <div className="kv-row">
-            <span>Telemetry</span>
-            <span style={{ color: '#fcd34d' }}>0 KB (Disabled)</span>
-          </div>
-        </div>
-
-        <div className="info-card">
-          <h3>Verified Channel Devices ({channelDevices.length})</h3>
-          {channelDevices.map((d) => (
-            <div key={d.id} style={{ marginBottom: 8 }}>
-              <div style={{ fontSize: 12, fontWeight: 600 }}>
-                @{d.username || 'member'} <small style={{ color: '#64748b' }}>({d.label})</small>
+              <div style={{ border: '1px solid var(--line)', background: 'var(--bg-1)', padding: 16 }}>
+                <div className="rail-head" style={{ padding: '0 0 10px' }}>
+                  <span>Encrypted E2EE Key Vault Backup</span>
+                </div>
+                <p style={{ color: '#9e9ea9', fontSize: 12.5, marginBottom: 10 }}>
+                  Export your local device private keys and channel epoch keys encrypted via PBKDF2-SHA256 (210,000 rounds) + AES-256-GCM.
+                </p>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    type="password"
+                    className="input mono"
+                    placeholder="Vault passphrase (8+ chars)"
+                    value={backupPass}
+                    onChange={(e) => setBackupPass(e.target.value)}
+                  />
+                  <button type="button" className="btn btn-solid" onClick={() => void handleDownloadBackup()}>
+                    EXPORT
+                  </button>
+                </div>
               </div>
-              <div className="fp-box">{d.fingerprint}</div>
             </div>
-          ))}
-        </div>
+          </div>
+        </main>
+      )}
 
-        <div className="info-card">
-          <h3>Encrypted Key Backup</h3>
-          <p style={{ fontSize: 12, color: '#94a3b8', marginBottom: 8, lineHeight: 1.45 }}>
-            Export your local E2EE keys encrypted with PBKDF2-SHA256 + AES-256-GCM.
-          </p>
-          <input
-            type="password"
-            className="input"
-            style={{ marginBottom: 8, fontSize: 12.5 }}
-            placeholder="Backup passphrase (8+ chars)"
-            value={backupPass}
-            onChange={(e) => setBackupPass(e.target.value)}
-          />
-          <button type="button" className="btn-secondary" style={{ width: '100%' }} onClick={handleDownloadBackup}>
-            Export Recovery Kit
-          </button>
+      {/* Bottom tmux-style Tactical Status Bar */}
+      <footer className="statusbar">
+        <div className="statusbar-group">
+          <span style={{ color: '#4ade80' }}>[SYS // {sysNotice}]</span>
+          <span>CIPHER: {CIPHER_SUITE_ID}</span>
         </div>
-      </aside>
+        <div className="statusbar-group">
+          <span>DEVICE_FP: {identity?.fingerprint.slice(0, 16)}</span>
+          <span>SOVEREIGN SELF-HOSTED NODE</span>
+        </div>
+      </footer>
     </div>
   );
 }

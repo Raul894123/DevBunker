@@ -20,12 +20,13 @@ import (
 
 	"github.com/Raul894123/DevBunker/internal/auth"
 	"github.com/Raul894123/DevBunker/internal/config"
+	"github.com/Raul894123/DevBunker/internal/git"
 	"github.com/Raul894123/DevBunker/internal/server"
 	"github.com/Raul894123/DevBunker/internal/storage"
 	"github.com/Raul894123/DevBunker/web"
 )
 
-const version = "0.1.0-mvp"
+const version = "0.2.0"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -57,10 +58,10 @@ Usage:
       Generate default configuration, local data directories, and Ed25519 host keys.
 
   devbunker serve [--config devbunker.toml]
-      Launch the embedded Web UI, E2EE WebSocket relay, and REST API server.
+      Launch the embedded Web UI, E2EE WebSocket relay, and Local Git HTTP/SSH server.
 
   devbunker db switch --from <sqlite://... | postgres://...> --to <sqlite://... | postgres://...>
-      Stream and verify all users, E2EE device keys, channels, and ciphertexts between SQLite and PostgreSQL.
+      Stream and verify all users, E2EE device keys, channels, repos, and ciphertexts between SQLite and PostgreSQL.
 
   devbunker version
       Print DevBunker version information.`)
@@ -126,9 +127,16 @@ func runServe(args []string) {
 	}
 	defer store.Close()
 
-	ctx := context.Background()
-	if err := store.Migrate(ctx); err != nil {
+	rootCtx, stopRoot := context.WithCancel(context.Background())
+	defer stopRoot()
+
+	if err := store.Migrate(rootCtx); err != nil {
 		log.Fatalf("database migration error: %v", err)
+	}
+
+	var forge *git.Forge
+	if cfg.Git.Enabled {
+		forge = git.NewForge(cfg.Git.ReposDir)
 	}
 
 	tokens, err := auth.LoadOrCreateTokenManager(cfg.Security.TokenSecretPath, 7*24*time.Hour)
@@ -141,7 +149,7 @@ func runServe(args []string) {
 		log.Fatalf("embedded web UI error: %v", err)
 	}
 
-	srv := server.New(cfg, store, tokens, webFS)
+	srv := server.New(cfg, store, forge, tokens, webFS)
 	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.HTTPPort)
 	httpServer := &http.Server{
 		Addr:              addr,
@@ -149,22 +157,44 @@ func runServe(args []string) {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	if cfg.Git.Enabled && cfg.Git.SSHEnabled {
+		if err := ensureSSHHostKey(cfg.Git.SSHHostKey); err != nil {
+			log.Printf("[warn] could not ensure SSH host key: %v", err)
+		} else {
+			sshAddr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Git.SSHPort)
+			sshSrv, err := git.NewSSHServer(sshAddr, cfg.Git.SSHHostKey, forge, store)
+			if err != nil {
+				log.Printf("[warn] SSH Git server setup error: %v", err)
+			} else {
+				go func() {
+					if err := sshSrv.ListenAndServe(rootCtx); err != nil {
+						log.Printf("[warn] SSH Git server stopped cleanly or port busy: %v", err)
+					}
+				}()
+			}
+		}
+	}
+
 	go func() {
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 		<-sigCh
 		fmt.Println("\n[devbunker] Shutting down cleanly...")
+		stopRoot()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		_ = httpServer.Shutdown(shutCtx)
 	}()
 
 	fmt.Printf("================================================================\n")
-	fmt.Printf("  DevBunker v%s - Sovereign E2EE Team Workspace\n", version)
-	fmt.Printf("  Listening on : http://localhost:%d (bind %s)\n", cfg.Server.HTTPPort, addr)
-	fmt.Printf("  DB Driver    : %s | Media Store: %s | Air-Gapped: %v\n",
+	fmt.Printf("  DEVBUNKER // v%s - SOVEREIGN E2EE & GIT FORGE NODE\n", version)
+	fmt.Printf("  HTTP / UI    : http://localhost:%d (bind %s)\n", cfg.Server.HTTPPort, addr)
+	if cfg.Git.Enabled && cfg.Git.SSHEnabled {
+		fmt.Printf("  GIT SSH      : ssh://git@localhost:%d/<repo>.git\n", cfg.Git.SSHPort)
+	}
+	fmt.Printf("  DB ENGINE    : %s | MEDIA: %s | AIR-GAPPED: %v\n",
 		store.DriverName(), cfg.Media.Driver, cfg.Server.AirGapped)
-	fmt.Printf("  Telemetry    : DISABLED (Zero outbound connections)\n")
+	fmt.Printf("  TELEMETRY    : 0.0 KB (DISABLED PERMANENTLY)\n")
 	fmt.Printf("================================================================\n")
 
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -203,8 +233,8 @@ func runDB(args []string) {
 	if err != nil {
 		log.Fatalf("export snapshot failed: %v", err)
 	}
-	fmt.Printf("      Users: %d | Devices: %d | Channels: %d | Encrypted Messages: %d\n",
-		len(snap.Users), len(snap.Devices), len(snap.Channels), len(snap.Messages))
+	fmt.Printf("      Users: %d | Devices: %d | Channels: %d | Repos: %d | Ciphertexts: %d\n",
+		len(snap.Users), len(snap.Devices), len(snap.Channels), len(snap.Repositories), len(snap.Messages))
 	fmt.Printf("      Source Ciphertext SHA-256: %s\n", snap.CiphertextSHA256)
 
 	fmt.Printf("[2/3] Streaming & verifying into %s...\n", dst.DriverName())

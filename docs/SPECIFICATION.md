@@ -177,12 +177,12 @@ registration_mode = "invite_only"  # "open" | "invite_only" | "admin_only"
 - [x] Real-time client-side E2EE channels (`ECDH P-256 + HKDF-SHA256 + AES-256-GCM + ECDSA-SHA256`) with syntax/diff code snippet cards & raw ciphertext inspector.
 - [x] Embedded React + TypeScript dark-mode web workspace + encrypted key vault backup export.
 
-### Phase 2 - Local Git Forge & "Push from Chat" Magic (v0.2)
-- [ ] Bare Git repository creation & management per team/channel.
-- [ ] Git Smart HTTP + built-in SSH server (`port 2222`) for standard `git clone / push / pull`.
-- [ ] **One-Click "Push to Repo"** directly from chat code blocks into target branches.
-- [ ] Automatic `[GIT SYNC]` interactive commit cards in linked channels upon `git push`.
-- [ ] Web repository file browser & commit diff viewer.
+### Phase 2 - Local Git Forge & "Push from Chat" Magic (v0.2 - Complete)
+- [x] Bare Git repository creation & management per team/channel.
+- [x] Git Smart HTTP + built-in SSH server (`port 2222`) for standard `git clone / push / pull`.
+- [x] **One-Click "Push to Repo"** directly from chat code blocks & patches into target branches.
+- [x] Automatic `[GIT // SYNC]` interactive commit cards in linked channels + WebSocket push notifications.
+- [x] Web repository file browser, branch selector & commit unified diff viewer.
 
 ### Phase 3 - Encrypted Rich Media: Photos, Voice & Video (v0.3)
 - [ ] Pluggable `BlobStore` (`LocalFS` + `S3 / MinIO`) with `4 MB` AEAD chunking.
