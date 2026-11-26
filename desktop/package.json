@@ -1,13 +1,15 @@
 {
   "name": "devbunker-desktop",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "DevBunker Desktop - Sovereign Self-Hosted E2EE Messenger & Local Git Forge",
   "main": "main.cjs",
   "private": true,
   "scripts": {
     "start": "electron .",
     "dist:win": "electron-builder --win nsis --x64",
-    "dist:linux": "electron-builder --linux AppImage --x64"
+    "dist:linux": "electron-builder --linux AppImage --x64",
+    "dist:mac:arm64": "electron-builder --mac dmg zip --arm64",
+    "dist:mac:x64": "electron-builder --mac dmg zip --x64"
   },
   "devDependencies": {
     "electron": "^35.1.5",
@@ -40,6 +42,29 @@
           "to": "bin/devbunker-server.exe"
         }
       ]
+    },
+    "mac": {
+      "icon": "assets/icon.png",
+      "category": "public.app-category.developer-tools",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "DevBunker uses your microphone only when you record End-to-End Encrypted voice notes."
+      },
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "extraResources": [
+        {
+          "from": "../bin/devbunker-server",
+          "to": "bin/devbunker-server"
+        }
+      ]
+    },
+    "dmg": {
+      "writeUpdateInfo": false
     },
     "linux": {
       "icon": "assets/icon.png",

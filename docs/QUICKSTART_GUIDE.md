@@ -6,12 +6,17 @@
 
 ## 1. Option A: DevBunker Desktop Installer (Recommended)
 
-No terminal required! DevBunker Desktop bundles the full Go server inside a native dark frameless window and keeps it running silently in your Windows background tray ("Show hidden icons").
+No terminal required! DevBunker Desktop bundles the full Go server inside a native dark frameless window and keeps it running silently in the background tray (Windows notification area, macOS Menu Bar & Dock).
 
-1. Download **`DevBunker-Setup-windows-x64.exe`** (or **`DevBunker-Desktop-linux-x86_64.AppImage`**) from **[GitHub Releases](https://github.com/Raul894123/DevBunker/releases)**.
+1. Download your OS installer from **[GitHub Releases](https://github.com/Raul894123/DevBunker/releases)**:
+   - **Windows (`x64`):** `DevBunker-Setup-windows-x64.exe`
+   - **macOS Apple Silicon (`arm64`):** `DevBunker-Desktop-macos-arm64.dmg`
+   - **macOS Intel (`x64`):** `DevBunker-Desktop-macos-x64.dmg`
+   - **Linux (`x86_64`):** `DevBunker-Desktop-linux-x86_64.AppImage`
 2. Install and launch **DevBunker**:
-   - Closing (`X`) minimizes to the background tray icon with an active green status indicator so teammates stay connected.
-   - Right-click the tray icon to open the window, copy your node URL, open `%APPDATA%\DevBunker\server-data`, enable **Auto-Start with Windows (background)**, or **Quit & Stop Server**.
+   - **macOS Gatekeeper tip:** Open-source `.dmg` builds are ad-hoc signed. After dragging `DevBunker.app` into `/Applications`, run `xattr -cr /Applications/DevBunker.app` once if macOS blocks the first launch.
+   - Closing (`X`) minimizes to the tray / Menu Bar with an active green status indicator so teammates stay connected.
+   - Right-click the tray / Menu Bar icon to open the window, copy your node URL, open your server data folder (`%APPDATA%\DevBunker\server-data` on Windows, `~/Library/Application Support/DevBunker/server-data` on macOS), enable **Auto-Start**, or **Quit & Stop Server**.
    - Click **`[NODE: LOCAL]`** in the top titlebar anytime to switch between your embedded local server and a **`[NODE: REMOTE]`** team server URL.
 
 ---
@@ -58,7 +63,8 @@ docker compose up -d --build
 
 Requires `Go 1.24+`, `Node.js 20+`, `Python 3`, and `git`:
 
-- **Windows Desktop `Setup.exe`:** `.\build-desktop.ps1` (outputs `dist\DevBunker-Setup-0.4.0.exe`)
+- **Windows Desktop `Setup.exe`:** `.\build-desktop.ps1` (outputs `dist\DevBunker-Setup-0.5.0.exe`)
+- **macOS Desktop `.dmg` & `.zip`:** `chmod +x build-macos.sh && ./build-macos.sh` (or `--all` for both `arm64` & `x64`, outputs into `dist/`)
 - **Windows Server CLI:** `.\build.ps1`
 - **Linux / macOS Server CLI:** `chmod +x build.sh && ./build.sh`
 

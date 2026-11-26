@@ -16,7 +16,7 @@
 
 <br />
 
-**[English](README.md)** | **[Русский](README.ru.md)** | **[Download Releases](https://github.com/Raul894123/DevBunker/releases)** | **[Full Manual (EN)](docs/QUICKSTART_GUIDE.md)** | **[Инструкция (RU)](docs/MANUAL.ru.md)**
+**[English](README.md)** | **[Русский](README.ru.md)** | **[Wiki](https://github.com/Raul894123/DevBunker/wiki)** | **[Download Releases](https://github.com/Raul894123/DevBunker/releases)** | **[Full Manual (EN)](docs/QUICKSTART_GUIDE.md)** | **[Инструкция (RU)](docs/MANUAL.ru.md)**
 
 [**Why DevBunker?**](#why-devbunker) - [**Workspace Preview**](#code-native-workspace-preview) - [**Architecture**](#system-architecture) - [**E2EE Security**](#cryptography-built-for-decades) - [**Quickstart**](#quickstart-target-cli--docker) - [**Roadmap**](#project-roadmap)
 
@@ -147,11 +147,15 @@ Deep dive: **[`docs/CRYPTOGRAPHY.md`](docs/CRYPTOGRAPHY.md)**.
 ## Quickstart (Target CLI & Docker)
 
 > [!TIP]
-> **Project Status:** **Phase 3 (v0.4.0)** is live! Adds **End-to-End Encrypted Voice Notes (live waveform + 1x/1.5x/2x player), Photos/Screenshots (Ctrl+V paste + local EXIF stripping + zoom), Video Streaming, and Pluggable `LocalFS` <-> `S3/MinIO` SigV4 Chunk Store** - all shipped inside the **DevBunker Desktop (`Setup.exe` / `AppImage`)** & single-binary Go node.
+> **Project Status:** **v0.5.0** is live! Adds **macOS Desktop Installers (Apple Silicon `arm64` & Intel `x64` `.dmg` + `./build-macos.sh`) & Multi-Page GitHub Wiki** on top of **End-to-End Encrypted Voice Notes (live waveform + 1x/1.5x/2x player), Photos/Screenshots (Ctrl+V paste + local EXIF stripping + zoom), Video Streaming, and Pluggable `LocalFS` <-> `S3/MinIO` SigV4 Chunk Store**.
 
 ### Option 1: Install DevBunker Desktop (Recommended)
-1. Download **`DevBunker-Setup-windows-x64.exe`** (or **`DevBunker-Desktop-linux-x86_64.AppImage`**) from **[GitHub Releases](https://github.com/Raul894123/DevBunker/releases)**.
-2. Run the installer - DevBunker starts its own embedded encrypted server silently in the background (no manual terminal needed!), minimizes to the Windows system tray on close, and supports connecting either to your local node (`[NODE: LOCAL]`) or your team's server (`[NODE: REMOTE]`).
+1. Download the native installer for your OS from **[GitHub Releases](https://github.com/Raul894123/DevBunker/releases)**:
+   - **Windows (`x64`):** `DevBunker-Setup-windows-x64.exe`
+   - **macOS (Apple Silicon M1/M2/M3/M4):** `DevBunker-Desktop-macos-arm64.dmg`
+   - **macOS (Intel):** `DevBunker-Desktop-macos-x64.dmg` *(first launch after dragging to `/Applications`: run `xattr -cr /Applications/DevBunker.app` once for unsigned open-source builds)*
+   - **Linux (`x86_64`):** `DevBunker-Desktop-linux-x86_64.AppImage`
+2. Launch it - DevBunker starts its own embedded encrypted server silently in the background (no manual terminal needed!), stays alive in the Windows tray or macOS Menu Bar/Dock on close, and switches anytime between **`[NODE: LOCAL]`** and **`[NODE: REMOTE]`**. *(Building on your own Mac? Run `./build-macos.sh`.)*
 
 ### Option 2: Run as a Headless Single Binary (Server / VPS)
 ```bash

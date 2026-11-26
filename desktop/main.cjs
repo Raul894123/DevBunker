@@ -158,6 +158,13 @@ async function ensureLocalServer() {
   if (!fs.existsSync(binPath)) {
     throw new Error(`Embedded server binary missing at: ${binPath}`);
   }
+  if (process.platform !== 'win32') {
+    try {
+      fs.chmodSync(binPath, 0o755);
+    } catch {
+      // Best-effort executable bit
+    }
+  }
 
   const dataDir = getDataDir();
   fs.mkdirSync(dataDir, { recursive: true });
@@ -220,12 +227,30 @@ function getAssetPath(name) {
   return path.join(__dirname, 'assets', name);
 }
 
+function getTrayIconFile(isRemote) {
+  if (process.platform === 'win32') {
+    return isRemote ? 'tray-remote.ico' : 'tray-active.ico';
+  }
+  if (process.platform === 'darwin') {
+    return isRemote ? 'tray-mac-remote.png' : 'tray-mac.png';
+  }
+  return isRemote ? 'tray-remote.png' : 'tray-active.png';
+}
+
+function getAutoStartLabel() {
+  if (process.platform === 'darwin') {
+    return 'Запускать при входе в macOS (в фоне)';
+  }
+  if (process.platform === 'win32') {
+    return 'Запускать вместе с Windows (в фоне)';
+  }
+  return 'Запускать при входе в систему (в фоне)';
+}
+
 function updateTrayState() {
   if (!tray) return;
   const isRemote = settings.mode === 'remote' && Boolean(settings.remoteUrl);
-  const iconFile = isRemote
-    ? (process.platform === 'win32' ? 'tray-remote.ico' : 'tray-active.png')
-    : (process.platform === 'win32' ? 'tray-active.ico' : 'tray-active.png');
+  const iconFile = getTrayIconFile(isRemote);
   const iconPath = getAssetPath(iconFile);
   if (fs.existsSync(iconPath)) {
     tray.setImage(nativeImage.createFromPath(iconPath));
@@ -259,7 +284,7 @@ function updateTrayState() {
     },
     { type: 'separator' },
     {
-      label: 'Запускать вместе с Windows (в фоне)',
+      label: getAutoStartLabel(),
       type: 'checkbox',
       checked: Boolean(settings.autoStart),
       click: (item) => {
@@ -309,8 +334,8 @@ function showMainWindow() {
 }
 
 function createTray() {
-  const iconName = process.platform === 'win32' ? 'tray-active.ico' : 'tray-active.png';
-  tray = new Tray(nativeImage.createFromPath(getAssetPath(iconName)));
+  const isRemote = settings.mode === 'remote' && Boolean(settings.remoteUrl);
+  tray = new Tray(nativeImage.createFromPath(getAssetPath(getTrayIconFile(isRemote))));
   tray.on('click', () => showMainWindow());
   tray.on('double-click', () => showMainWindow());
   updateTrayState();
@@ -430,8 +455,76 @@ function registerIPC() {
   });
 }
 
+function setupMacMenu() {
+  if (process.platform !== 'darwin') return;
+  const appMenu = Menu.buildFromTemplate([
+    {
+      label: app.name,
+      submenu: [
+        { role: 'about' },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        {
+          label: 'Quit DevBunker (Stop Server)',
+          accelerator: 'Cmd+Q',
+          click: () => {
+            isQuitting = true;
+            stopLocalServer();
+            app.quit();
+          },
+        },
+      ],
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload' },
+        { role: 'forceReload' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    {
+      label: 'Window',
+      submenu: [
+        { role: 'minimize' },
+        { role: 'zoom' },
+        { type: 'separator' },
+        { role: 'close' },
+      ],
+    },
+  ]);
+  Menu.setApplicationMenu(appMenu);
+}
+
 app.on('second-instance', () => {
   showMainWindow();
+});
+
+app.on('activate', () => {
+  if (!mainWindow) {
+    createWindow(false);
+    void mainWindow.loadURL(getActiveUrl());
+  } else {
+    showMainWindow();
+  }
 });
 
 app.on('before-quit', () => {
@@ -449,6 +542,7 @@ app.whenReady().then(async () => {
   });
 
   const startHidden = process.argv.includes('--hidden');
+  setupMacMenu();
   registerIPC();
   createTray();
   createWindow(startHidden);

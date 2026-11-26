@@ -27,7 +27,7 @@ import (
 	"github.com/Raul894123/DevBunker/web"
 )
 
-const version = "0.4.0"
+const version = "0.5.0"
 
 func main() {
 	if len(os.Args) < 2 {

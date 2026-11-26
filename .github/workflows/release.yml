@@ -99,6 +99,69 @@ jobs:
           name: desktop-windows
           path: artifacts/DevBunker-Setup-windows-x64.exe
 
+  desktop-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ">=1.24"
+
+      - name: Build Embedded Web UI
+        working-directory: web
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Generate Icons & Install Desktop Dependencies
+        run: |
+          python3 desktop/scripts/gen-icons.py
+          cd desktop && npm install --no-audit --no-fund
+
+      - name: Package macOS Apple Silicon (arm64) DMG & ZIP
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          mkdir -p bin artifacts
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o bin/devbunker-server ./cmd/devbunker
+          chmod +x bin/devbunker-server
+          cd desktop
+          rm -rf dist
+          npx electron-builder --mac dmg zip --arm64
+          DMG_PATH=$(ls dist/*.dmg | head -n 1)
+          ZIP_PATH=$(ls dist/*.zip | head -n 1)
+          cp "$DMG_PATH" ../artifacts/DevBunker-Desktop-macos-arm64.dmg
+          cp "$ZIP_PATH" ../artifacts/DevBunker-Desktop-macos-arm64.zip
+
+      - name: Package macOS Intel (x64) DMG & ZIP
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          mkdir -p bin artifacts
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/devbunker-server ./cmd/devbunker
+          chmod +x bin/devbunker-server
+          cd desktop
+          rm -rf dist
+          npx electron-builder --mac dmg zip --x64
+          DMG_PATH=$(ls dist/*.dmg | head -n 1)
+          ZIP_PATH=$(ls dist/*.zip | head -n 1)
+          cp "$DMG_PATH" ../artifacts/DevBunker-Desktop-macos-x64.dmg
+          cp "$ZIP_PATH" ../artifacts/DevBunker-Desktop-macos-x64.zip
+
+      - name: Upload macOS Installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos
+          path: artifacts/DevBunker-Desktop-macos-*
+
   desktop-linux:
     runs-on: ubuntu-latest
     steps:
@@ -143,7 +206,7 @@ jobs:
           path: artifacts/DevBunker-Desktop-linux-x86_64.AppImage
 
   publish:
-    needs: [cli-binaries, desktop-windows, desktop-linux]
+    needs: [cli-binaries, desktop-windows, desktop-macos, desktop-linux]
     runs-on: ubuntu-latest
     steps:
       - name: Download All Release Artifacts

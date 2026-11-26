@@ -117,9 +117,9 @@ def render_icon(size: int, badge_color: tuple[int, int, int, int] | None) -> byt
 def main() -> None:
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
 
-    # App window & installer icon
-    icon_256 = render_icon(256, None)
-    (ASSETS_DIR / "icon.png").write_bytes(icon_256)
+    # App window & installer icon (512x512 required for macOS ICNS conversion)
+    icon_512 = render_icon(512, None)
+    (ASSETS_DIR / "icon.png").write_bytes(icon_512)
 
     app_frames = [(s, render_icon(s, None)) for s in (16, 32, 48, 256)]
     (ASSETS_DIR / "icon.ico").write_bytes(encode_ico(app_frames))
@@ -132,8 +132,15 @@ def main() -> None:
 
     # Remote client tray icon (amber indicator)
     amber_badge = (234, 179, 8, 255)
+    (ASSETS_DIR / "tray-remote.png").write_bytes(render_icon(32, amber_badge))
     tray_remote_frames = [(s, render_icon(s, amber_badge)) for s in (16, 32)]
     (ASSETS_DIR / "tray-remote.ico").write_bytes(encode_ico(tray_remote_frames))
+
+    # macOS Menu Bar tray icons (18pt logical size + @2x Retina)
+    (ASSETS_DIR / "tray-mac.png").write_bytes(render_icon(18, green_badge))
+    (ASSETS_DIR / "tray-mac@2x.png").write_bytes(render_icon(36, green_badge))
+    (ASSETS_DIR / "tray-mac-remote.png").write_bytes(render_icon(18, amber_badge))
+    (ASSETS_DIR / "tray-mac-remote@2x.png").write_bytes(render_icon(36, amber_badge))
 
     print(f"Generated icons in {ASSETS_DIR}")
 

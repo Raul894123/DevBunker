@@ -16,7 +16,7 @@
 
 <br />
 
-**[English](README.md)** | **[Русский](README.ru.md)** | **[Скачать (Releases)](https://github.com/Raul894123/DevBunker/releases)** | **[Полная инструкция (RU)](docs/MANUAL.ru.md)**
+**[English](README.md)** | **[Русский](README.ru.md)** | **[Wiki](https://github.com/Raul894123/DevBunker/wiki)** | **[Скачать (Releases)](https://github.com/Raul894123/DevBunker/releases)** | **[Полная инструкция (RU)](docs/MANUAL.ru.md)**
 
 [**Зачем нужен DevBunker?**](#зачем-нужен-devbunker) - [**Превью интерфейса**](#превью-рабочего-пространства) - [**Архитектура**](#архитектура-системы) - [**Шифрование E2EE**](#криптография-на-века) - [**Быстрый старт**](#быстрый-старт) - [**Дорожная карта**](#дорожная-карта-проекта)
 
@@ -147,11 +147,15 @@ flowchart LR
 ## Быстрый старт
 
 > [!TIP]
-> **Статус проекта:** **Этап 3 (v0.4.0) готов!** Добавлены **зашифрованные голосовые сообщения (живая волна + плеер 1x/1.5x/2x), фото и скриншоты (`Ctrl+V` вставка + локальная очистка EXIF/GPS + зум), потоковое шифрованное видео и переключаемое хранилище `LocalFS` <-> `S3/MinIO` (SigV4)** - всё в одном бинарнике и десктопном приложении **`DevBunker-Setup-windows-x64.exe`**.
+> **Статус проекта:** **Версия v0.5.0 готова!** Добавлены **нативные установщики для macOS (`arm64` Apple Silicon и `x64` Intel `.dmg` + скрипт `./build-macos.sh`) и многостраничная GitHub Wiki**, а также **зашифрованные голосовые (живая волна + 1x/1.5x/2x), фото (`Ctrl+V` + очистка EXIF/GPS + зум), потоковое видео и `LocalFS` <-> `S3/MinIO` (SigV4)**.
 
 ### Вариант 1: Десктопное приложение (рекомендуется)
-1. Скачайте **`DevBunker-Setup-windows-x64.exe`** (или **`DevBunker-Desktop-linux-x86_64.AppImage`**) из раздела **[Releases](https://github.com/Raul894123/DevBunker/releases)**.
-2. Установите как обычную программу - сервер сам запускается в фоне без окна консоли, при закрытии сворачивается в фоновые значки трея, а в шапке можно переключиться между **`[NODE: LOCAL]`** (свой локальный узел) и **`[NODE: REMOTE]`** (сервер команды).
+1. Скачайте установщик для вашей ОС из **[Releases](https://github.com/Raul894123/DevBunker/releases)**:
+   - **Windows (`x64`):** `DevBunker-Setup-windows-x64.exe`
+   - **macOS (Apple Silicon M1/M2/M3/M4):** `DevBunker-Desktop-macos-arm64.dmg`
+   - **macOS (Intel):** `DevBunker-Desktop-macos-x64.dmg` *(после переноса в `/Applications` выполните 1 раз `xattr -cr /Applications/DevBunker.app` для запуска open-source сборки без платной подписи Apple)*
+   - **Linux (`x86_64`):** `DevBunker-Desktop-linux-x86_64.AppImage`
+2. Установите как обычную программу - сервер запускается в фоне без окна консоли, работает в трее Windows или строке меню/Dock macOS, а в шапке можно переключаться между **`[NODE: LOCAL]`** (локальный узел) и **`[NODE: REMOTE]`** (сервер команды). *(Чтобы собрать `.dmg` прямо на своём Mac из кода: `./build-macos.sh`.)*
 
 ### Вариант 2: Сервер одним файлом (для VPS / локального ПК без GUI)
 ```bash
