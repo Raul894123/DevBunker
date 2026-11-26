@@ -175,6 +175,14 @@ select {
   border-color: var(--fg-0);
 }
 
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--fg-0);
+  -webkit-box-shadow: 0 0 0 1000px var(--bg-0) inset;
+  caret-color: var(--fg-0);
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

@@ -1,6 +1,8 @@
 # DevBunker binaries & build artifacts
 /devbunker
 /devbunker.exe
+*.old
+*.bak
 /bin/
 /dist/
 
