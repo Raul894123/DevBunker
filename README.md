@@ -147,9 +147,13 @@ Deep dive: **[`docs/CRYPTOGRAPHY.md`](docs/CRYPTOGRAPHY.md)**.
 ## Quickstart (Target CLI & Docker)
 
 > [!TIP]
-> **Project Status:** **Phase 2 (v0.2.0)** is live! Single-binary Go server, tactical E2EE web messenger, embedded **Local Git Forge** (Smart HTTP + built-in SSH server), one-click **Push from Chat to Repo**, web tree/diff inspector, and `SQLite` <-> `PostgreSQL` switching.
+> **Project Status:** **v0.3.0 Desktop & Forge** is live! Includes the **DevBunker Desktop App (`Setup.exe` / `AppImage`)** with frameless tactical window, auto-managed embedded Go server, background Windows tray icon ("Show hidden icons"), auto-start toggle, Local/Remote node switcher, plus E2EE messenger, Local Git Forge (HTTP + SSH), one-click **Push from Chat to Repo**, and `SQLite` <-> `PostgreSQL` switching.
 
-### Run as a Single Binary
+### Option 1: Install DevBunker Desktop (Recommended)
+1. Download **`DevBunker-Setup-windows-x64.exe`** (or **`DevBunker-Desktop-linux-x86_64.AppImage`**) from **[GitHub Releases](https://github.com/Raul894123/DevBunker/releases)**.
+2. Run the installer - DevBunker starts its own embedded encrypted server silently in the background (no manual terminal needed!), minimizes to the Windows system tray on close, and supports connecting either to your local node (`[NODE: LOCAL]`) or your team's server (`[NODE: REMOTE]`).
+
+### Option 2: Run as a Headless Single Binary (Server / VPS)
 ```bash
 # Initialize config (devbunker.toml) and SSH keys
 ./devbunker init
@@ -210,8 +214,9 @@ Need to scale from `SQLite` to `PostgreSQL` later? Run one command:
 - [x] **Phase 0 - Architecture & Cryptographic Specification** *(Complete)*
 - [x] **Phase 1 - Core E2EE Messenger, Code Snippets & `SQLite`/`Postgres` Layer** *(Complete - v0.1)*
 - [x] **Phase 2 - Embedded Git Server (HTTP/SSH) & One-Click "Push from Chat"** *(Complete - v0.2)*
-- [ ] **Phase 3 - Encrypted Voice Notes, Photos & Streaming Video (`LocalFS` + `S3`)** *(Next Up - v0.3)*
-- [ ] **Phase 4 - 500-Dev Org Suite: Full MLS TreeKEM, PR Threads, RBAC, OIDC & Desktop App** *(v1.0)*
+- [x] **Desktop App (`v0.3`) - Frameless Tactical Client, Embedded Server, Background Tray & Installer (`Setup.exe`)** *(Complete - v0.3)*
+- [ ] **Phase 3 - Encrypted Voice Notes, Photos & Streaming Video (`LocalFS` + `S3`)** *(Next Up)*
+- [ ] **Phase 4 - 500-Dev Org Suite: Full MLS TreeKEM, PR Threads, RBAC & OIDC** *(v1.0)*
 
 ---
 

@@ -26,7 +26,7 @@ import (
 	"github.com/Raul894123/DevBunker/web"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -57,7 +57,7 @@ Usage:
   devbunker init [--config devbunker.toml]
       Generate default configuration, local data directories, and Ed25519 host keys.
 
-  devbunker serve [--config devbunker.toml]
+  devbunker serve [--config devbunker.toml] [--port 8080] [--data-dir ./data]
       Launch the embedded Web UI, E2EE WebSocket relay, and Local Git HTTP/SSH server.
 
   devbunker db switch --from <sqlite://... | postgres://...> --to <sqlite://... | postgres://...>
@@ -102,6 +102,7 @@ func runServe(args []string) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	cfgPath := fs.String("config", "devbunker.toml", "Path to configuration file")
 	portFlag := fs.Int("port", 0, "Override HTTP port")
+	dataDirFlag := fs.String("data-dir", "", "Override base data directory")
 	_ = fs.Parse(args)
 
 	cfg, err := config.Load(*cfgPath)
@@ -110,6 +111,14 @@ func runServe(args []string) {
 	}
 	if *portFlag > 0 {
 		cfg.Server.HTTPPort = *portFlag
+	}
+	if *dataDirFlag != "" {
+		cfg.Server.DataDir = *dataDirFlag
+		cfg.Git.ReposDir = filepath.Join(*dataDirFlag, "repos")
+		cfg.Git.SSHHostKey = filepath.Join(*dataDirFlag, "ssh", "devbunker_ed25519")
+		cfg.Database.SQLitePath = filepath.Join(*dataDirFlag, "devbunker.db")
+		cfg.Media.LocalDir = filepath.Join(*dataDirFlag, "blobs")
+		cfg.Security.TokenSecretPath = filepath.Join(*dataDirFlag, "auth.secret")
 	}
 
 	for _, dir := range []string{cfg.Server.DataDir, cfg.Git.ReposDir, cfg.Media.LocalDir} {

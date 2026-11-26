@@ -823,3 +823,107 @@ input:-webkit-autofill:focus {
   text-decoration: underline;
   color: #4ade80;
 }
+
+/* --- Desktop Frameless Titlebar & Node Modal --- */
+.desktop-drag {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.desktop-no-drag,
+.topbar button,
+.topbar input,
+.topbar select,
+.topbar a,
+.desktop-auth-bar button,
+.desktop-auth-bar input,
+.desktop-auth-bar select,
+.desktop-auth-bar a {
+  -webkit-app-region: no-drag;
+}
+
+.win-controls {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  margin-right: -14px;
+  margin-left: 6px;
+  border-left: 1px solid var(--line);
+}
+
+.win-btn {
+  width: 44px;
+  height: 100%;
+  background: transparent;
+  border: none;
+  color: var(--fg-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.win-btn:hover {
+  background: var(--bg-3);
+  color: var(--fg-0);
+}
+
+.win-btn.win-close:hover {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.desktop-auth-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 36px;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px 0 14px;
+  z-index: 50;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 100;
+}
+
+.modal-panel {
+  width: 100%;
+  max-width: 520px;
+  background: var(--bg-1);
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+}
+
+.modal-head {
+  padding: 10px 14px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.modal-body {
+  padding: 18px;
+}
+

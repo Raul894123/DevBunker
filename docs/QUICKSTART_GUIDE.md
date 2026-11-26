@@ -4,7 +4,19 @@
 
 ---
 
-## 1. Option A: Download Prebuilt Single Binary (2 Minutes)
+## 1. Option A: DevBunker Desktop Installer (Recommended)
+
+No terminal required! DevBunker Desktop bundles the full Go server inside a native dark frameless window and keeps it running silently in your Windows background tray ("Show hidden icons").
+
+1. Download **`DevBunker-Setup-windows-x64.exe`** (or **`DevBunker-Desktop-linux-x86_64.AppImage`**) from **[GitHub Releases](https://github.com/Raul894123/DevBunker/releases)**.
+2. Install and launch **DevBunker**:
+   - Closing (`X`) minimizes to the background tray icon with an active green status indicator so teammates stay connected.
+   - Right-click the tray icon to open the window, copy your node URL, open `%APPDATA%\DevBunker\server-data`, enable **Auto-Start with Windows (background)**, or **Quit & Stop Server**.
+   - Click **`[NODE: LOCAL]`** in the top titlebar anytime to switch between your embedded local server and a **`[NODE: REMOTE]`** team server URL.
+
+---
+
+## 2. Option B: Headless Single Binary (Linux / Windows Server)
 
 Everything (embedded web workspace, E2EE WebSocket relay, `SQLite` engine, and Git HTTP/SSH server) ships in **one static binary (~16 MB)**. Only standard `git` needs to be present on your host PATH for repository operations.
 
@@ -30,7 +42,7 @@ Open **http://localhost:8080**.
 
 ---
 
-## 2. Option B: Docker Compose
+## 3. Option C: Docker Compose
 
 ```bash
 git clone https://github.com/Raul894123/DevBunker.git
@@ -42,23 +54,24 @@ docker compose up -d --build
 
 ---
 
-## 3. Option C: Build From Source (1 Command)
+## 4. Option D: Build From Source (Desktop Installer & Server)
 
-Requires `Go 1.24+`, `Node.js 20+`, and `git`:
+Requires `Go 1.24+`, `Node.js 20+`, `Python 3`, and `git`:
 
-- **Windows:** `.\build.ps1`
-- **Linux / macOS:** `chmod +x build.sh && ./build.sh`
+- **Windows Desktop `Setup.exe`:** `.\build-desktop.ps1` (outputs `dist\DevBunker-Setup-0.3.0.exe`)
+- **Windows Server CLI:** `.\build.ps1`
+- **Linux / macOS Server CLI:** `chmod +x build.sh && ./build.sh`
 
 ---
 
-## 4. First-Run Provisioning & Team Onboarding
+## 5. First-Run Provisioning & Team Onboarding
 
 1. **Initialize Owner Account:** Open `http://localhost:8080`. On an uninitialized node, DevBunker presents **`INITIALIZE BUNKER`**. Create your username and passphrase (hashed server-side via `Argon2id`). Your browser generates local `ECDSA P-256` & `ECDH P-256` keys and provisions `#general`, `git/core-repo`, and bare repository `core-repo.git`.
 2. **Invite Teammates:** Click **`+ INVITE`** in the left `ROSTER` panel (or go to **`[03 // ACCESS & SSH]`**) to copy a `BUNKER-XXXXXXXX` token. Teammates select **`02 / JOIN INVITE`** on the login screen; your active client automatically wraps and shares channel epoch keys for their device public key.
 
 ---
 
-## 5. E2EE Messenger & One-Click "Push to Repo"
+## 6. E2EE Messenger & One-Click "Push to Repo"
 
 Inside **`[01 // MESSENGER]`**:
 - Click **`[+ CODE]`** to attach source code or a `.diff` patch to an encrypted message.
@@ -67,7 +80,7 @@ Inside **`[01 // MESSENGER]`**:
 
 ---
 
-## 6. Using Git CLI & IDEs (Smart HTTP & Built-in SSH)
+## 7. Using Git CLI & IDEs (Smart HTTP & Built-in SSH)
 
 Open **`[02 // GIT FORGE]`** to create bare repositories, inspect files/commits/diffs, or clone into VS Code / JetBrains / terminal:
 
@@ -82,7 +95,7 @@ Open **`[02 // GIT FORGE]`** to create bare repositories, inspect files/commits/
 
 ---
 
-## 7. LAN / VPS HTTPS Reverse Proxy (Required for Non-Localhost Browsers)
+## 8. LAN / VPS HTTPS Reverse Proxy (Required for Non-Localhost Browsers)
 
 Modern browsers restrict `window.crypto.subtle` (WebCrypto E2EE) to `localhost` or **`https://`**. When serving teammates over LAN IP or a public domain, place **Caddy** in front of port `8080`:
 
@@ -96,7 +109,7 @@ bunker.company.internal {
 
 ---
 
-## 8. Scaling to 200-500+ Developers (`SQLite` -> `PostgreSQL`)
+## 9. Scaling to 200-500+ Developers (`SQLite` -> `PostgreSQL`)
 
 Migrate all users, E2EE keys, channels, repositories, and encrypted message history with cryptographic `SHA-256` verification in one command:
 

@@ -1,4 +1,5 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { DesktopState } from './desktop';
 import {
   CIPHER_SUITE_ID,
   CodeAttachment,
@@ -227,6 +228,14 @@ export default function App() {
   const [backupPass, setBackupPass] = useState('');
   const [sysNotice, setSysNotice] = useState('READY');
 
+  // Desktop Electron Host State
+  const desktop = window.devbunkerDesktop;
+  const [desktopState, setDesktopState] = useState<DesktopState | null>(null);
+  const [desktopModalOpen, setDesktopModalOpen] = useState(false);
+  const [remoteUrlInput, setRemoteUrlInput] = useState('');
+  const [desktopBusy, setDesktopBusy] = useState(false);
+  const [desktopError, setDesktopError] = useState('');
+
   const msgEndRef = useRef<HTMLDivElement | null>(null);
   const activeChannelRef = useRef<string>('');
   activeChannelRef.current = activeChannelId;
@@ -283,6 +292,21 @@ export default function App() {
       getOrCreateDeviceIdentity().then(setIdentity).catch(() => {});
     }
   }, []);
+
+  useEffect(() => {
+    if (!desktop) return;
+    desktop
+      .getState()
+      .then((st) => {
+        setDesktopState(st);
+        setRemoteUrlInput(st.remoteUrl || '');
+      })
+      .catch(() => {});
+    const unsub = desktop.onWindowState((isMax) => {
+      setDesktopState((prev) => (prev ? { ...prev, isMaximized: isMax } : prev));
+    });
+    return unsub;
+  }, [desktop]);
 
   useEffect(() => {
     if (!token) {
@@ -969,11 +993,248 @@ export default function App() {
     );
   }
 
+  function renderWindowControls() {
+    if (!desktop) return null;
+    const isRemote = desktopState?.mode === 'remote';
+    return (
+      <>
+        <button
+          type="button"
+          className={`btn ${isRemote ? 'tag-amber' : 'btn-tactical'}`}
+          style={{ padding: '3px 8px', fontSize: 10.5 }}
+          onClick={() => {
+            setDesktopError('');
+            setDesktopModalOpen(true);
+          }}
+          title="Настройки узла, автозапуска и фонового режима"
+        >
+          {isRemote ? '[NODE: REMOTE]' : '[NODE: LOCAL]'}
+        </button>
+        <div className="win-controls">
+          <button
+            type="button"
+            className="win-btn"
+            title="Свернуть"
+            onClick={() => void desktop.minimize()}
+          >
+            _
+          </button>
+          <button
+            type="button"
+            className="win-btn"
+            title={desktopState?.isMaximized ? 'Восстановить' : 'Развернуть'}
+            onClick={() => void desktop.toggleMaximize()}
+          >
+            {desktopState?.isMaximized ? '[]' : '[ ]'}
+          </button>
+          <button
+            type="button"
+            className="win-btn win-close"
+            title="Свернуть в фоновый значок (трей)"
+            onClick={() => void desktop.closeToTray()}
+          >
+            X
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  function renderDesktopModal() {
+    if (!desktop || !desktopModalOpen) return null;
+    const mode = desktopState?.mode || 'local';
+    return (
+      <div className="modal-backdrop" onClick={() => setDesktopModalOpen(false)}>
+        <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-head">
+            <span>DESKTOP NODE &amp; BACKGROUND TRAY SETTINGS</span>
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: '2px 7px', fontSize: 10.5 }}
+              onClick={() => setDesktopModalOpen(false)}
+            >
+              CLOSE
+            </button>
+          </div>
+          <div className="modal-body">
+            {desktopError && <div className="alert-err">[ERR] {desktopError}</div>}
+
+            <div style={{ marginBottom: 14 }}>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: '#62626d', marginBottom: 6 }}>
+                CONNECTION MODE
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <button
+                  type="button"
+                  className={`btn ${mode === 'local' ? 'btn-tactical' : ''}`}
+                  disabled={desktopBusy}
+                  onClick={async () => {
+                    setDesktopBusy(true);
+                    setDesktopError('');
+                    try {
+                      const st = await desktop.switchMode({ mode: 'local' });
+                      setDesktopState(st);
+                      setDesktopModalOpen(false);
+                    } catch (err) {
+                      setDesktopError(err instanceof Error ? err.message : 'Switch failed');
+                    } finally {
+                      setDesktopBusy(false);
+                    }
+                  }}
+                >
+                  LOCAL EMBEDDED SERVER
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${mode === 'remote' ? 'btn-solid' : ''}`}
+                  disabled={desktopBusy}
+                  onClick={() =>
+                    setDesktopState((prev) => (prev ? { ...prev, mode: 'remote' } : prev))
+                  }
+                >
+                  REMOTE TEAM BUNKER
+                </button>
+              </div>
+            </div>
+
+            {mode === 'remote' ? (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!remoteUrlInput.trim()) return;
+                  setDesktopBusy(true);
+                  setDesktopError('');
+                  try {
+                    const st = await desktop.switchMode({
+                      mode: 'remote',
+                      remoteUrl: remoteUrlInput.trim(),
+                    });
+                    setDesktopState(st);
+                    setDesktopModalOpen(false);
+                  } catch (err) {
+                    setDesktopError(err instanceof Error ? err.message : 'Connection failed');
+                  } finally {
+                    setDesktopBusy(false);
+                  }
+                }}
+                style={{ marginBottom: 16 }}
+              >
+                <div className="field">
+                  <label>Remote DevBunker Server URL</label>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input
+                      className="input mono"
+                      value={remoteUrlInput}
+                      onChange={(e) => setRemoteUrlInput(e.target.value)}
+                      placeholder="https://bunker.company.com or http://192.168.1.50:8080"
+                      required
+                    />
+                    <button type="submit" className="btn btn-solid" disabled={desktopBusy}>
+                      {desktopBusy ? 'CONNECTING...' : 'CONNECT ->'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            ) : (
+              <div style={{ marginBottom: 16 }}>
+                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: '#62626d' }}>
+                  LOCAL SERVER STATUS &amp; DATA DIRECTORY
+                </div>
+                <div className="mono-box" style={{ marginBottom: 8 }}>
+                  {desktopState?.localUrl || 'http://127.0.0.1:8080'} | {desktopState?.dataDir || '%APPDATA%\\DevBunker\\server-data'}
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => void desktop.openDataDir()}
+                  >
+                    OPEN DATA FOLDER
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={desktopBusy}
+                    onClick={async () => {
+                      setDesktopBusy(true);
+                      try {
+                        const st = await desktop.restartLocalServer();
+                        setDesktopState(st);
+                        setSysNotice('LOCAL SERVER RESTARTED');
+                      } finally {
+                        setDesktopBusy(false);
+                      }
+                    }}
+                  >
+                    RESTART LOCAL SERVER
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div
+              style={{
+                borderTop: '1px solid var(--line)',
+                paddingTop: 12,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                marginBottom: 12,
+              }}
+            >
+              <div>
+                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
+                  Запускать вместе с Windows в фоне
+                </div>
+                <div style={{ fontSize: 11, color: '#62626d' }}>
+                  Сворачивается в правую панель фоновых значков (трей) при закрытии окна
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`btn ${desktopState?.autoStart ? 'btn-tactical' : ''}`}
+                onClick={async () => {
+                  const next = await desktop.setAutoStart(!desktopState?.autoStart);
+                  setDesktopState((prev) => (prev ? { ...prev, autoStart: next } : prev));
+                }}
+              >
+                {desktopState?.autoStart ? 'ON' : 'OFF'}
+              </button>
+            </div>
+
+            <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => void desktop.quitApp()}
+              >
+                Полностью выйти (Остановить сервер)
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // --- Auth Gate ---
   if (!currentUser) {
     const isFirstSetup = nodeStatus && !nodeStatus.initialized;
     return (
-      <div className="auth-gate">
+      <div className="auth-gate" style={desktop ? { paddingTop: 56 } : undefined}>
+        {desktop && (
+          <header className="desktop-auth-bar desktop-drag">
+            <div className="brand-mark">
+              <span className="brand-sq" />
+              <span>DEVBUNKER DESKTOP</span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', height: '100%' }}>
+              {renderWindowControls()}
+            </div>
+          </header>
+        )}
         <div className="auth-frame">
           <div className="auth-frame-top">
             <span>DEVBUNKER // NODE v{nodeStatus?.version || '0.2.0'}</span>
@@ -1087,6 +1348,7 @@ export default function App() {
             )}
           </div>
         </div>
+        {renderDesktopModal()}
       </div>
     );
   }
@@ -1095,7 +1357,7 @@ export default function App() {
   return (
     <div className="app-shell">
       {/* Top Global Command Bar */}
-      <header className="topbar">
+      <header className={`topbar ${desktop ? 'desktop-drag' : ''}`}>
         <div className="topbar-left">
           <div className="brand-mark">
             <span className="brand-sq" />
@@ -1134,6 +1396,7 @@ export default function App() {
           <button type="button" className="btn" style={{ padding: '3px 8px' }} onClick={handleLogout}>
             LOCK
           </button>
+          {renderWindowControls()}
         </div>
       </header>
 
@@ -2150,6 +2413,7 @@ export default function App() {
           <span>SOVEREIGN SELF-HOSTED NODE</span>
         </div>
       </footer>
+      {renderDesktopModal()}
     </div>
   );
 }

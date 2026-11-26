@@ -25,10 +25,13 @@ devbunker.local.toml
 *.out
 go.work
 
-# Web / Node / TypeScript
+# Web / Node / TypeScript / Electron Desktop
 web/node_modules/
 web/dist/
 web/.vite/
+desktop/node_modules/
+desktop/dist/
+desktop/out/
 *.tsbuildinfo
 npm-debug.log*
 yarn-debug.log*

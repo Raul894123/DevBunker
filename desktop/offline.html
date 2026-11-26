@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DevBunker - Offline / Connection Error</title>
+    <style>
+      :root {
+        --bg-0: #09090b;
+        --bg-1: #0e0e11;
+        --bg-2: #141418;
+        --bg-3: #1b1b21;
+        --line: #222228;
+        --line-strong: #32323c;
+        --fg-0: #ededf0;
+        --fg-1: #9e9ea9;
+        --fg-2: #62626d;
+        --green: #22c55e;
+        --amber: #eab308;
+        --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, Consolas, monospace;
+      }
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body {
+        height: 100%;
+        background: var(--bg-0);
+        color: var(--fg-0);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      }
+      .bar {
+        height: 36px;
+        background: var(--bg-1);
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-left: 14px;
+        -webkit-app-region: drag;
+        user-select: none;
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+      }
+      .bar-left { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+      .sq { width: 8px; height: 8px; background: var(--amber); display: inline-block; }
+      .win-controls { display: flex; height: 100%; -webkit-app-region: no-drag; border-left: 1px solid var(--line); }
+      .win-btn {
+        width: 44px; height: 100%; background: transparent; border: none; color: var(--fg-1);
+        font-family: var(--font-mono); font-size: 12px; cursor: pointer;
+      }
+      .win-btn:hover { background: var(--bg-3); color: var(--fg-0); }
+      .win-btn.close:hover { background: #dc2626; color: #fff; }
+      .wrap {
+        height: calc(100% - 36px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+      .card {
+        width: 100%;
+        max-width: 500px;
+        background: var(--bg-1);
+        border: 1px solid var(--line-strong);
+        border-radius: 3px;
+        padding: 24px;
+      }
+      h1 {
+        font-family: var(--font-mono);
+        font-size: 17px;
+        margin-bottom: 8px;
+      }
+      p {
+        color: var(--fg-1);
+        font-size: 13px;
+        line-height: 1.55;
+        margin-bottom: 16px;
+      }
+      .url-box {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        padding: 8px 10px;
+        background: var(--bg-0);
+        border: 1px solid var(--line);
+        color: #facc15;
+        margin-bottom: 16px;
+        word-break: break-all;
+      }
+      .row { display: flex; gap: 8px; margin-top: 10px; }
+      .input {
+        flex: 1;
+        padding: 8px 10px;
+        background: var(--bg-0);
+        border: 1px solid var(--line-strong);
+        color: var(--fg-0);
+        font-family: var(--font-mono);
+        font-size: 12px;
+        outline: none;
+      }
+      .btn {
+        padding: 8px 13px;
+        border: 1px solid var(--line-strong);
+        background: var(--bg-2);
+        color: var(--fg-0);
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .btn:hover { background: var(--bg-3); }
+      .btn-solid { background: var(--fg-0); color: var(--bg-0); border-color: var(--fg-0); }
+      .btn-green { background: rgba(34,197,94,0.12); color: #4ade80; border-color: rgba(34,197,94,0.38); }
+    </style>
+  </head>
+  <body>
+    <header class="bar">
+      <div class="bar-left"><span class="sq"></span><span>DEVBUNKER DESKTOP // OFFLINE</span></div>
+      <div class="win-controls">
+        <button class="win-btn" id="minBtn" title="Свернуть">_</button>
+        <button class="win-btn" id="maxBtn" title="Развернуть">[ ]</button>
+        <button class="win-btn close" id="closeBtn" title="Свернуть в трей">X</button>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="card">
+        <h1>// NODE UNREACHABLE</h1>
+        <p>Не удалось подключиться к указанному серверу DevBunker. Проверьте, запущен ли удалённый узел, или переключитесь обратно на встроенный локальный сервер.</p>
+        <div class="url-box" id="targetUrl">...</div>
+        <div class="row">
+          <input class="input" id="remoteInput" placeholder="https://bunker.company.com" />
+          <button class="btn btn-solid" id="retryBtn">CONNECT -&gt;</button>
+        </div>
+        <div class="row" style="margin-top: 14px;">
+          <button class="btn btn-green" id="localBtn">SWITCH TO LOCAL EMBEDDED SERVER</button>
+        </div>
+      </div>
+    </main>
+    <script>
+      const api = window.devbunkerDesktop;
+      const targetEl = document.getElementById('targetUrl');
+      const inputEl = document.getElementById('remoteInput');
+      if (api) {
+        api.getState().then((st) => {
+          targetEl.textContent = st.activeUrl || st.remoteUrl || 'local';
+          inputEl.value = st.remoteUrl || '';
+        });
+        document.getElementById('minBtn').onclick = () => api.minimize();
+        document.getElementById('maxBtn').onclick = () => api.toggleMaximize();
+        document.getElementById('closeBtn').onclick = () => api.closeToTray();
+        document.getElementById('retryBtn').onclick = () => {
+          const url = inputEl.value.trim();
+          if (url) api.switchMode({ mode: 'remote', remoteUrl: url });
+        };
+        document.getElementById('localBtn').onclick = () => api.switchMode({ mode: 'local' });
+      }
+    </script>
+  </body>
+</html>

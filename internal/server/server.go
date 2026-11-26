@@ -182,7 +182,7 @@ func (s *Server) handleNodeStatus(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":                 "DevBunker",
-		"version":              "0.2.0",
+		"version":              "0.3.0",
 		"initialized":          userCount > 0,
 		"user_count":           userCount,
 		"repo_count":           len(repos),

@@ -1,0 +1,67 @@
+{
+  "name": "devbunker-desktop",
+  "version": "0.3.0",
+  "description": "DevBunker Desktop - Sovereign Self-Hosted E2EE Messenger & Local Git Forge",
+  "main": "main.cjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --x64",
+    "dist:linux": "electron-builder --linux AppImage --x64"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "io.devbunker.desktop",
+    "productName": "DevBunker",
+    "asar": true,
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "offline.html",
+      "assets/**/*"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "signExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "extraResources": [
+        {
+          "from": "../bin/devbunker-server.exe",
+          "to": "bin/devbunker-server.exe"
+        }
+      ]
+    },
+    "linux": {
+      "icon": "assets/icon.png",
+      "category": "Development",
+      "target": [
+        "AppImage"
+      ],
+      "extraResources": [
+        {
+          "from": "../bin/devbunker-server",
+          "to": "bin/devbunker-server"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "DevBunker",
+      "runAfterFinish": true
+    }
+  }
+}
