@@ -1,6 +1,6 @@
 {
   "name": "devbunker-desktop",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "DevBunker Desktop - Sovereign Self-Hosted E2EE Messenger & Local Git Forge",
   "main": "main.cjs",
   "private": true,

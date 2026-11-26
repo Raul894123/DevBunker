@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, shell, clipboard, nativeImage } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, clipboard, nativeImage, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -440,6 +440,14 @@ app.on('before-quit', () => {
 });
 
 app.whenReady().then(async () => {
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+    callback(
+      permission === 'media' ||
+        permission === 'clipboard-read' ||
+        permission === 'clipboard-sanitized-write'
+    );
+  });
+
   const startHidden = process.argv.includes('--hidden');
   registerIPC();
   createTray();

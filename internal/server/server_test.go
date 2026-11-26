@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -21,6 +22,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Raul894123/DevBunker/internal/auth"
+	"github.com/Raul894123/DevBunker/internal/blob"
 	"github.com/Raul894123/DevBunker/internal/config"
 	"github.com/Raul894123/DevBunker/internal/git"
 	"github.com/Raul894123/DevBunker/internal/server"
@@ -32,6 +34,7 @@ func TestFullOnboardingE2EEAndGitForgeFlow(t *testing.T) {
 	cfg := config.Default()
 	cfg.Server.DataDir = tmp
 	cfg.Git.ReposDir = filepath.Join(tmp, "repos")
+	cfg.Media.LocalDir = filepath.Join(tmp, "blobs")
 	cfg.Database.SQLitePath = filepath.Join(tmp, "bunker.db")
 	cfg.Security.TokenSecretPath = filepath.Join(tmp, "auth.secret")
 
@@ -46,6 +49,10 @@ func TestFullOnboardingE2EEAndGitForgeFlow(t *testing.T) {
 	}
 
 	forge := git.NewForge(cfg.Git.ReposDir)
+	blobStore, err := blob.Open(cfg.Media)
+	if err != nil {
+		t.Fatalf("open blob store: %v", err)
+	}
 	tokens, err := auth.LoadOrCreateTokenManager(cfg.Security.TokenSecretPath, time.Hour)
 	if err != nil {
 		t.Fatalf("token manager: %v", err)
@@ -55,7 +62,7 @@ func TestFullOnboardingE2EEAndGitForgeFlow(t *testing.T) {
 		"index.html": {Data: []byte("<html><body>DevBunker UI</body></html>")},
 	}
 
-	srv := server.New(cfg, store, forge, tokens, mockUI)
+	srv := server.New(cfg, store, forge, blobStore, tokens, mockUI)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -181,4 +188,66 @@ func TestFullOnboardingE2EEAndGitForgeFlow(t *testing.T) {
 		t.Fatalf("register ssh key failed: err=%v status=%d", err, sshResp.StatusCode)
 	}
 	sshResp.Body.Close()
+
+	// 5. Verify Encrypted Media Blob Upload & Member Download (Phase 3)
+	chReq, _ := http.NewRequest("GET", ts.URL+"/api/v1/channels", nil)
+	chReq.Header.Set("Authorization", "Bearer "+ownerAuth.Token)
+	chResp, err := http.DefaultClient.Do(chReq)
+	if err != nil || chResp.StatusCode != http.StatusOK {
+		t.Fatalf("list channels failed: %v", err)
+	}
+	var chBody struct {
+		Channels []storage.Channel `json:"channels"`
+	}
+	_ = json.NewDecoder(chResp.Body).Decode(&chBody)
+	chResp.Body.Close()
+	if len(chBody.Channels) == 0 {
+		t.Fatalf("expected at least 1 default channel")
+	}
+	chID := chBody.Channels[0].ID
+
+	initBlobReq, _ := http.NewRequest("POST", ts.URL+"/api/v1/channels/"+chID+"/blobs", bytes.NewBufferString(`{}`))
+	initBlobReq.Header.Set("Authorization", "Bearer "+ownerAuth.Token)
+	initBlobResp, err := http.DefaultClient.Do(initBlobReq)
+	if err != nil || initBlobResp.StatusCode != http.StatusCreated {
+		t.Fatalf("init blob failed: err=%v status=%v", err, initBlobResp)
+	}
+	var initBlob struct {
+		BlobID string `json:"blob_id"`
+	}
+	_ = json.NewDecoder(initBlobResp.Body).Decode(&initBlob)
+	initBlobResp.Body.Close()
+	if initBlob.BlobID == "" {
+		t.Fatalf("expected non-empty blob_id")
+	}
+
+	cipherChunk := []byte("E2EE_VOICE_OR_VIDEO_AES_GCM_CHUNK_PAYLOAD")
+	putReq, _ := http.NewRequest("PUT", ts.URL+"/api/v1/blobs/"+initBlob.BlobID+"/chunks/0", bytes.NewReader(cipherChunk))
+	putReq.Header.Set("Authorization", "Bearer "+ownerAuth.Token)
+	putResp, err := http.DefaultClient.Do(putReq)
+	if err != nil || putResp.StatusCode != http.StatusOK {
+		t.Fatalf("put chunk failed: err=%v status=%v", err, putResp)
+	}
+	putResp.Body.Close()
+
+	compReq, _ := http.NewRequest("POST", ts.URL+"/api/v1/blobs/"+initBlob.BlobID+"/complete",
+		bytes.NewBufferString(fmt.Sprintf(`{"chunk_count":1,"total_bytes":%d,"cipher_sha256":"abc123"}`, len(cipherChunk))))
+	compReq.Header.Set("Authorization", "Bearer "+ownerAuth.Token)
+	compResp, err := http.DefaultClient.Do(compReq)
+	if err != nil || compResp.StatusCode != http.StatusOK {
+		t.Fatalf("complete blob failed: err=%v status=%v", err, compResp)
+	}
+	compResp.Body.Close()
+
+	getChunkReq, _ := http.NewRequest("GET", ts.URL+"/api/v1/blobs/"+initBlob.BlobID+"/chunks/0", nil)
+	getChunkReq.Header.Set("Authorization", "Bearer "+ownerAuth.Token)
+	getChunkResp, err := http.DefaultClient.Do(getChunkReq)
+	if err != nil || getChunkResp.StatusCode != http.StatusOK {
+		t.Fatalf("get chunk failed: err=%v status=%v", err, getChunkResp)
+	}
+	gotChunk, _ := io.ReadAll(getChunkResp.Body)
+	getChunkResp.Body.Close()
+	if !bytes.Equal(gotChunk, cipherChunk) {
+		t.Fatalf("chunk byte mismatch: got %q want %q", gotChunk, cipherChunk)
+	}
 }

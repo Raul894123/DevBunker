@@ -184,11 +184,11 @@ registration_mode = "invite_only"  # "open" | "invite_only" | "admin_only"
 - [x] Automatic `[GIT // SYNC]` interactive commit cards in linked channels + WebSocket push notifications.
 - [x] Web repository file browser, branch selector & commit unified diff viewer.
 
-### Phase 3 - Encrypted Rich Media: Photos, Voice & Video (v0.3)
-- [ ] Pluggable `BlobStore` (`LocalFS` + `S3 / MinIO`) with `4 MB` AEAD chunking.
-- [ ] Built-in encrypted **Voice Messages** (Opus recorder + client-side waveform visualizer).
-- [ ] Encrypted **Photo & Screenshot** sharing (paste from clipboard, client-side EXIF stripping, instant encrypted preview).
-- [ ] Progressive streaming decryption for **Video** attachments & screen recordings.
+### Phase 3 - Encrypted Rich Media: Photos, Voice & Video (v0.4 - Complete)
+- [x] Pluggable `BlobStore` (`LocalFS` + pure-Go AWS SigV4 `S3 / MinIO`) with `4 MB` AEAD chunking.
+- [x] Built-in encrypted **Voice Messages** (WebM/Opus recorder + live waveform + interactive seekable 1x/1.5x/2x player).
+- [x] Encrypted **Photo & Screenshot** sharing (paste via `Ctrl+V`, client-side EXIF stripping via Canvas, instant encrypted preview + fullscreen lightbox).
+- [x] Chunk-by-chunk AEAD decryption & streaming playback for **Video** attachments & screen recordings.
 
 ### Phase 4 - Organization Scale (200 - 500+ Developers) & v1.0 Release
 - [ ] Full **MLS (RFC 9420)** binary ratchet tree group management with instant employee offboarding (`Remove` epoch rotation).

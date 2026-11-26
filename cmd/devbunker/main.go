@@ -19,6 +19,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Raul894123/DevBunker/internal/auth"
+	"github.com/Raul894123/DevBunker/internal/blob"
 	"github.com/Raul894123/DevBunker/internal/config"
 	"github.com/Raul894123/DevBunker/internal/git"
 	"github.com/Raul894123/DevBunker/internal/server"
@@ -26,7 +27,7 @@ import (
 	"github.com/Raul894123/DevBunker/web"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -148,6 +149,11 @@ func runServe(args []string) {
 		forge = git.NewForge(cfg.Git.ReposDir)
 	}
 
+	blobStore, err := blob.Open(cfg.Media)
+	if err != nil {
+		log.Fatalf("media blob store error: %v", err)
+	}
+
 	tokens, err := auth.LoadOrCreateTokenManager(cfg.Security.TokenSecretPath, 7*24*time.Hour)
 	if err != nil {
 		log.Fatalf("token manager error: %v", err)
@@ -158,7 +164,7 @@ func runServe(args []string) {
 		log.Fatalf("embedded web UI error: %v", err)
 	}
 
-	srv := server.New(cfg, store, forge, tokens, webFS)
+	srv := server.New(cfg, store, forge, blobStore, tokens, webFS)
 	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.HTTPPort)
 	httpServer := &http.Server{
 		Addr:              addr,

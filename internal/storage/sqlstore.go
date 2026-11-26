@@ -190,6 +190,17 @@ func (s *SQLStore) Migrate(ctx context.Context) error {
 			fingerprint TEXT NOT NULL UNIQUE,
 			created_at BIGINT NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS encrypted_blobs (
+			id TEXT PRIMARY KEY,
+			channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+			uploader_id TEXT NOT NULL REFERENCES users(id),
+			chunk_count INT NOT NULL DEFAULT 0,
+			total_bytes BIGINT NOT NULL DEFAULT 0,
+			cipher_sha256 TEXT NOT NULL DEFAULT '',
+			storage_driver TEXT NOT NULL DEFAULT 'local',
+			completed INT NOT NULL DEFAULT 0,
+			created_at BIGINT NOT NULL
+		);`,
 	}
 
 	for _, stmt := range stmts {
@@ -701,10 +712,54 @@ func (s *SQLStore) DeleteSSHKey(ctx context.Context, id, userID string) error {
 	return err
 }
 
+// --- Phase 3: Encrypted Media Blobs ---
+
+func (s *SQLStore) CreateBlob(ctx context.Context, b EncryptedBlob) error {
+	comp := 0
+	if b.Completed {
+		comp = 1
+	}
+	q := s.rebind(`INSERT INTO encrypted_blobs (id, channel_id, uploader_id, chunk_count, total_bytes, cipher_sha256, storage_driver, completed, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	_, err := s.db.ExecContext(ctx, q, b.ID, b.ChannelID, b.UploaderID, b.ChunkCount, b.TotalBytes, b.CipherSHA256, b.StorageDriver, comp, b.CreatedAt)
+	return err
+}
+
+func (s *SQLStore) GetBlob(ctx context.Context, id string) (*EncryptedBlob, error) {
+	q := s.rebind(`SELECT id, channel_id, uploader_id, chunk_count, total_bytes, cipher_sha256, storage_driver, completed, created_at
+		FROM encrypted_blobs WHERE id = ?`)
+	var b EncryptedBlob
+	var comp int
+	err := s.db.QueryRowContext(ctx, q, id).Scan(
+		&b.ID, &b.ChannelID, &b.UploaderID, &b.ChunkCount, &b.TotalBytes, &b.CipherSHA256, &b.StorageDriver, &comp, &b.CreatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	b.Completed = comp == 1
+	return &b, nil
+}
+
+func (s *SQLStore) CompleteBlob(ctx context.Context, id string, chunkCount int, totalBytes int64, cipherSHA256 string) error {
+	q := s.rebind(`UPDATE encrypted_blobs SET chunk_count = ?, total_bytes = ?, cipher_sha256 = ?, completed = 1 WHERE id = ?`)
+	res, err := s.db.ExecContext(ctx, q, chunkCount, totalBytes, cipherSHA256, id)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err == nil && affected == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
 // ExportSnapshot dumps the entire store with a cryptographic SHA-256 integrity digest over all ciphertexts.
 func (s *SQLStore) ExportSnapshot(ctx context.Context) (*Snapshot, error) {
 	snap := &Snapshot{
-		Version:      2,
+		Version:      3,
 		SourceDriver: s.dialect,
 		ExportedAt:   time.Now().UnixMilli(),
 	}
@@ -792,6 +847,21 @@ func (s *SQLStore) ExportSnapshot(ctx context.Context) (*Snapshot, error) {
 		snap.SSHKeys = append(snap.SSHKeys, sk)
 	}
 
+	bRows, err := s.db.QueryContext(ctx, `SELECT id, channel_id, uploader_id, chunk_count, total_bytes, cipher_sha256, storage_driver, completed, created_at FROM encrypted_blobs ORDER BY created_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer bRows.Close()
+	for bRows.Next() {
+		var b EncryptedBlob
+		var comp int
+		if err := bRows.Scan(&b.ID, &b.ChannelID, &b.UploaderID, &b.ChunkCount, &b.TotalBytes, &b.CipherSHA256, &b.StorageDriver, &comp, &b.CreatedAt); err != nil {
+			return nil, err
+		}
+		b.Completed = comp == 1
+		snap.EncryptedBlobs = append(snap.EncryptedBlobs, b)
+	}
+
 	hasher := sha256.New()
 	mRows, err := s.db.QueryContext(ctx, `SELECT seq_id, id, channel_id, sender_user_id, sender_device_id, epoch, cipher_suite, ciphertext_envelope, signature_b64, has_code_snippet, created_at FROM encrypted_messages ORDER BY seq_id ASC`)
 	if err != nil {
@@ -874,6 +944,16 @@ func (s *SQLStore) ImportSnapshot(ctx context.Context, snap *Snapshot) error {
 		q := s.rebind(`INSERT INTO ssh_keys (id, user_id, title, public_key, fingerprint, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`)
 		if _, err := tx.ExecContext(ctx, q, sk.ID, sk.UserID, sk.Title, sk.PublicKey, sk.Fingerprint, sk.CreatedAt); err != nil {
 			return fmt.Errorf("import ssh key %s: %w", sk.ID, err)
+		}
+	}
+	for _, b := range snap.EncryptedBlobs {
+		comp := 0
+		if b.Completed {
+			comp = 1
+		}
+		q := s.rebind(`INSERT INTO encrypted_blobs (id, channel_id, uploader_id, chunk_count, total_bytes, cipher_sha256, storage_driver, completed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`)
+		if _, err := tx.ExecContext(ctx, q, b.ID, b.ChannelID, b.UploaderID, b.ChunkCount, b.TotalBytes, b.CipherSHA256, b.StorageDriver, comp, b.CreatedAt); err != nil {
+			return fmt.Errorf("import blob %s: %w", b.ID, err)
 		}
 	}
 	for _, m := range snap.Messages {

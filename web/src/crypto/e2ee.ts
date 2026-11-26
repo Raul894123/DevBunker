@@ -30,11 +30,28 @@ export interface GitSyncAttachment {
   filePath?: string;
 }
 
+export interface MediaAttachment {
+  blobId: string;
+  kind: 'voice' | 'image' | 'video' | 'file';
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  chunkCount: number;
+  fileKeyB64: string;
+  baseIvB64: string;
+  cipherSha256: string;
+  durationSec?: number;
+  waveform?: number[];
+  width?: number;
+  height?: number;
+}
+
 export interface DecryptedPayload {
   v: 1;
   text: string;
   code?: CodeAttachment;
   gitSync?: GitSyncAttachment;
+  media?: MediaAttachment;
   sentAt: number;
 }
 
@@ -396,4 +413,75 @@ export async function exportEncryptedKeyBackup(passphrase: string, accountScope 
     null,
     2
   );
+}
+
+// --- Phase 3: Client-Side Chunked Media AEAD Encryption ---
+
+export function generateRandomBytes(len: number): Uint8Array {
+  const out = new Uint8Array(len);
+  crypto.getRandomValues(out);
+  return out;
+}
+
+export async function sha256Hex(data: Uint8Array): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', toArrayBuffer(data)));
+  return bytesToHex(digest);
+}
+
+function deriveChunkIV(baseIv12: Uint8Array, chunkIndex: number): Uint8Array {
+  const iv = new Uint8Array(baseIv12);
+  const view = new DataView(iv.buffer, iv.byteOffset, iv.byteLength);
+  const prev = view.getUint32(8, false);
+  view.setUint32(8, (prev ^ (chunkIndex >>> 0)) >>> 0, false);
+  return iv;
+}
+
+export async function encryptMediaChunk(
+  plainChunk: Uint8Array,
+  rawFileKey32: Uint8Array,
+  baseIv12: Uint8Array,
+  blobId: string,
+  chunkIndex: number,
+  isFinal: boolean
+): Promise<Uint8Array> {
+  const aesKey = await crypto.subtle.importKey(
+    'raw',
+    toArrayBuffer(rawFileKey32),
+    { name: 'AES-GCM' },
+    false,
+    ['encrypt']
+  );
+  const iv = deriveChunkIV(baseIv12, chunkIndex);
+  const aad = new TextEncoder().encode(`${blobId}:${chunkIndex}:${isFinal ? 1 : 0}`);
+  const ct = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: toArrayBuffer(iv), additionalData: toArrayBuffer(aad) },
+    aesKey,
+    toArrayBuffer(plainChunk)
+  );
+  return new Uint8Array(ct);
+}
+
+export async function decryptMediaChunk(
+  cipherChunk: Uint8Array,
+  rawFileKey32: Uint8Array,
+  baseIv12: Uint8Array,
+  blobId: string,
+  chunkIndex: number,
+  isFinal: boolean
+): Promise<Uint8Array> {
+  const aesKey = await crypto.subtle.importKey(
+    'raw',
+    toArrayBuffer(rawFileKey32),
+    { name: 'AES-GCM' },
+    false,
+    ['decrypt']
+  );
+  const iv = deriveChunkIV(baseIv12, chunkIndex);
+  const aad = new TextEncoder().encode(`${blobId}:${chunkIndex}:${isFinal ? 1 : 0}`);
+  const pt = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: toArrayBuffer(iv), additionalData: toArrayBuffer(aad) },
+    aesKey,
+    toArrayBuffer(cipherChunk)
+  );
+  return new Uint8Array(pt);
 }

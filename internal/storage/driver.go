@@ -102,6 +102,18 @@ type SSHKey struct {
 	CreatedAt   int64  `json:"created_at"`
 }
 
+type EncryptedBlob struct {
+	ID            string `json:"id"`
+	ChannelID     string `json:"channel_id"`
+	UploaderID    string `json:"uploader_id"`
+	ChunkCount    int    `json:"chunk_count"`
+	TotalBytes    int64  `json:"total_bytes"`
+	CipherSHA256  string `json:"cipher_sha256"`
+	StorageDriver string `json:"storage_driver"`
+	Completed     bool   `json:"completed"`
+	CreatedAt     int64  `json:"created_at"`
+}
+
 // Snapshot holds a full database export for lossless SQLite <-> PostgreSQL switching.
 type Snapshot struct {
 	Version          int                `json:"version"`
@@ -116,6 +128,7 @@ type Snapshot struct {
 	Messages         []EncryptedMessage `json:"messages"`
 	Repositories     []Repository       `json:"repositories"`
 	SSHKeys          []SSHKey           `json:"ssh_keys"`
+	EncryptedBlobs   []EncryptedBlob    `json:"encrypted_blobs"`
 	CiphertextSHA256 string             `json:"ciphertext_sha256"`
 }
 
@@ -176,6 +189,11 @@ type Store interface {
 	ListSSHKeysByUser(ctx context.Context, userID string) ([]SSHKey, error)
 	GetSSHKeyByFingerprint(ctx context.Context, fingerprint string) (*SSHKey, error)
 	DeleteSSHKey(ctx context.Context, id, userID string) error
+
+	// Encrypted Media Blobs (Phase 3)
+	CreateBlob(ctx context.Context, b EncryptedBlob) error
+	GetBlob(ctx context.Context, id string) (*EncryptedBlob, error)
+	CompleteBlob(ctx context.Context, id string, chunkCount int, totalBytes int64, cipherSHA256 string) error
 
 	// Engine Switcher (SQLite <-> PostgreSQL)
 	ExportSnapshot(ctx context.Context) (*Snapshot, error)

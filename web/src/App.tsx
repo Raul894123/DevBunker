@@ -1,18 +1,25 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ClipboardEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DesktopState } from './desktop';
 import {
   CIPHER_SUITE_ID,
   CodeAttachment,
   DecryptedPayload,
   GitSyncAttachment,
+  MediaAttachment,
   StoredDeviceIdentity,
+  base64ToBytes,
+  bytesToBase64,
   cacheChannelKey,
   decryptAndVerifyMessage,
+  decryptMediaChunk,
   encryptAndSignMessage,
+  encryptMediaChunk,
   exportEncryptedKeyBackup,
   generateFreshEpochKey,
+  generateRandomBytes,
   getCachedChannelKey,
   getOrCreateDeviceIdentity,
+  sha256Hex,
   unwrapEpochKeyFromDevice,
   wrapEpochKeyForDevice,
 } from './crypto/e2ee';
@@ -155,6 +162,269 @@ const CODE_LANGUAGES = [
   'json',
 ];
 
+function formatDuration(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+async function stripImageExif(file: Blob): Promise<{ blob: Blob; width: number; height: number }> {
+  try {
+    const bmp = await createImageBitmap(file);
+    const canvas = document.createElement('canvas');
+    canvas.width = bmp.width;
+    canvas.height = bmp.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      bmp.close();
+      return { blob: file, width: 0, height: 0 };
+    }
+    ctx.drawImage(bmp, 0, 0);
+    const width = bmp.width;
+    const height = bmp.height;
+    bmp.close();
+
+    const targetType = file.type === 'image/png' ? 'image/png' : 'image/webp';
+    const clean = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, targetType, 0.92)
+    );
+    if (clean) {
+      return { blob: clean, width, height };
+    }
+    return { blob: file, width, height };
+  } catch {
+    return { blob: file, width: 0, height: 0 };
+  }
+}
+
+function resampleWaveform(samples: number[], targetCount = 40): number[] {
+  if (samples.length === 0) {
+    return Array.from({ length: targetCount }, (_, i) => 18 + ((i * 19) % 42));
+  }
+  const out: number[] = [];
+  for (let i = 0; i < targetCount; i++) {
+    const idx = Math.min(samples.length - 1, Math.floor((i / targetCount) * samples.length));
+    out.push(Math.max(10, Math.min(100, samples[idx])));
+  }
+  return out;
+}
+
+interface MediaCardProps {
+  media: MediaAttachment;
+  loadUrl: (m: MediaAttachment) => Promise<string>;
+  onZoomImage: (url: string) => void;
+}
+
+function MediaAttachmentView({ media, loadUrl, onZoomImage }: MediaCardProps) {
+  const [url, setUrl] = useState<string>('');
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+
+  // Voice playback state
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [currentSec, setCurrentSec] = useState(0);
+  const [totalSec, setTotalSec] = useState(media.durationSec || 0);
+  const [rate, setRate] = useState<1 | 1.5 | 2>(1);
+
+  const autoLoad =
+    media.kind === 'voice' ||
+    media.kind === 'image' ||
+    (media.kind === 'video' && media.sizeBytes <= 16 * 1024 * 1024);
+
+  const triggerDecrypt = useCallback(async () => {
+    setLoading(true);
+    setErr('');
+    try {
+      const u = await loadUrl(media);
+      setUrl(u);
+      return u;
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'DECRYPT FAILED');
+      return '';
+    } finally {
+      setLoading(false);
+    }
+  }, [media, loadUrl]);
+
+  useEffect(() => {
+    if (autoLoad && !url && !loading && !err) {
+      void triggerDecrypt();
+    }
+  }, [autoLoad, url, loading, err, triggerDecrypt]);
+
+  useEffect(() => {
+    const a = audioRef.current;
+    if (a) a.playbackRate = rate;
+  }, [rate, url]);
+
+  function downloadPlain() {
+    if (!url) return;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = media.filename;
+    a.click();
+  }
+
+  if (media.kind === 'voice') {
+    const bars = media.waveform && media.waveform.length > 0 ? media.waveform : resampleWaveform([], 40);
+    const progress = totalSec > 0 ? Math.min(1, currentSec / totalSec) : 0;
+    const playedIdx = Math.floor(progress * bars.length);
+
+    return (
+      <div className="voice-frame">
+        {url && (
+          <audio
+            ref={audioRef}
+            src={url}
+            onLoadedMetadata={(e) => {
+              const d = e.currentTarget.duration;
+              if (Number.isFinite(d) && d > 0) setTotalSec(d);
+            }}
+            onTimeUpdate={(e) => setCurrentSec(e.currentTarget.currentTime)}
+            onEnded={() => {
+              setPlaying(false);
+              setCurrentSec(0);
+            }}
+          />
+        )}
+        <button
+          type="button"
+          className="btn btn-tactical"
+          style={{ width: 64 }}
+          disabled={loading}
+          onClick={async () => {
+            if (!url) {
+              await triggerDecrypt();
+              return;
+            }
+            const a = audioRef.current;
+            if (!a) return;
+            if (playing) {
+              a.pause();
+              setPlaying(false);
+            } else {
+              await a.play();
+              setPlaying(true);
+            }
+          }}
+        >
+          {loading ? '...' : playing ? 'PAUSE' : 'PLAY'}
+        </button>
+
+        <div
+          className="wave-bars"
+          onClick={(e) => {
+            const a = audioRef.current;
+            if (!a || totalSec <= 0) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            a.currentTime = ratio * totalSec;
+            setCurrentSec(a.currentTime);
+          }}
+        >
+          {bars.map((h, i) => (
+            <div
+              key={i}
+              className={`wave-bar ${i <= playedIdx && (playing || currentSec > 0) ? 'played' : ''}`}
+              style={{ height: `${Math.max(16, h)}%` }}
+            />
+          ))}
+        </div>
+
+        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: '#9e9ea9', minWidth: 44 }}>
+          {playing || currentSec > 0 ? formatDuration(currentSec) : formatDuration(totalSec)}
+        </span>
+
+        <button
+          type="button"
+          className="btn"
+          style={{ padding: '3px 6px', fontSize: 10 }}
+          onClick={() => setRate((r) => (r === 1 ? 1.5 : r === 1.5 ? 2 : 1))}
+        >
+          {rate}X
+        </button>
+
+        {err && <span style={{ color: '#f87171', fontSize: 10.5 }}>{err}</span>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="media-frame">
+      <div className="media-bar">
+        <span>
+          <strong>{media.filename}</strong>{' '}
+          <span style={{ color: '#62626d' }}>
+            [{media.kind.toUpperCase()} | {formatBytes(media.sizeBytes)} | E2EE]
+          </span>
+        </span>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {!url && (
+            <button
+              type="button"
+              className="btn btn-tactical"
+              style={{ padding: '2px 8px', fontSize: 10 }}
+              disabled={loading}
+              onClick={() => void triggerDecrypt()}
+            >
+              {loading ? 'DECRYPTING...' : 'DECRYPT & STREAM'}
+            </button>
+          )}
+          {url && (
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: '2px 8px', fontSize: 10 }}
+              onClick={downloadPlain}
+            >
+              SAVE
+            </button>
+          )}
+        </div>
+      </div>
+
+      {err && (
+        <div style={{ padding: 10, fontFamily: 'var(--font-mono)', fontSize: 11, color: '#f87171' }}>
+          [DECRYPT ERR] {err}
+        </div>
+      )}
+
+      {!url && loading && (
+        <div style={{ padding: 14, fontFamily: 'var(--font-mono)', fontSize: 11.5, color: '#4ade80' }}>
+          DECRYPTING {media.chunkCount} AES-256-GCM CHUNK(S)...
+        </div>
+      )}
+
+      {url && media.kind === 'image' && (
+        <img
+          src={url}
+          alt={media.filename}
+          className="media-img"
+          onClick={() => onZoomImage(url)}
+        />
+      )}
+
+      {url && media.kind === 'video' && (
+        <video src={url} controls preload="metadata" className="media-video" />
+      )}
+
+      {url && media.kind === 'file' && (
+        <div style={{ padding: '10px 12px', fontFamily: 'var(--font-mono)', fontSize: 11.5, color: '#9e9ea9' }}>
+          Encrypted attachment verified (SHA-256: {media.cipherSha256.slice(0, 16)}...). Click SAVE to download.
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function App() {
   const [nodeStatus, setNodeStatus] = useState<NodeStatus | null>(null);
   const [identity, setIdentity] = useState<StoredDeviceIdentity | null>(null);
@@ -236,9 +506,26 @@ export default function App() {
   const [desktopBusy, setDesktopBusy] = useState(false);
   const [desktopError, setDesktopError] = useState('');
 
+  // Phase 3 Media Upload & Voice Recorder State
+  const [uploadStatus, setUploadStatus] = useState('');
+  const [lightboxUrl, setLightboxUrl] = useState('');
+  const [recording, setRecording] = useState(false);
+  const [recSeconds, setRecSeconds] = useState(0);
+  const [recBars, setRecBars] = useState<number[]>(() => Array(40).fill(18));
+
   const msgEndRef = useRef<HTMLDivElement | null>(null);
   const activeChannelRef = useRef<string>('');
   activeChannelRef.current = activeChannelId;
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaUrlCacheRef = useRef<Map<string, string>>(new Map());
+  const mediaInFlightRef = useRef<Map<string, Promise<string>>>(new Map());
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioStreamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const recTimerRef = useRef<number | null>(null);
+  const recStartRef = useRef<number>(0);
+  const recSamplesRef = useRef<number[]>([]);
+  const recSendIntentRef = useRef<boolean>(false);
 
   const activeChannel = useMemo(
     () => channels.find((c) => c.id === activeChannelId) || null,
@@ -719,6 +1006,315 @@ export default function App() {
       setSysNotice(err instanceof Error ? err.message : 'SEND ERROR');
     } finally {
       setSending(false);
+    }
+  }
+
+  const decryptMediaToURL = useCallback(
+    async (media: MediaAttachment): Promise<string> => {
+      const cached = mediaUrlCacheRef.current.get(media.blobId);
+      if (cached) return cached;
+
+      const existing = mediaInFlightRef.current.get(media.blobId);
+      if (existing) return existing;
+
+      const task = (async () => {
+        const rawKey = base64ToBytes(media.fileKeyB64);
+        const baseIv = base64ToBytes(media.baseIvB64);
+        const plainChunks: BlobPart[] = [];
+
+        for (let i = 0; i < media.chunkCount; i++) {
+          const resp = await fetch(`/api/v1/blobs/${media.blobId}/chunks/${i}`, {
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          });
+          if (!resp.ok) {
+            throw new Error(`Chunk ${i} HTTP ${resp.status}`);
+          }
+          const cipherBytes = new Uint8Array(await resp.arrayBuffer());
+          const plain = await decryptMediaChunk(
+            cipherBytes,
+            rawKey,
+            baseIv,
+            media.blobId,
+            i,
+            i === media.chunkCount - 1
+          );
+          const copy = new Uint8Array(plain.byteLength);
+          copy.set(plain);
+          plainChunks.push(copy.buffer);
+        }
+
+        const outBlob = new Blob(plainChunks, {
+          type: media.mimeType || 'application/octet-stream',
+        });
+        const objUrl = URL.createObjectURL(outBlob);
+        mediaUrlCacheRef.current.set(media.blobId, objUrl);
+        return objUrl;
+      })();
+
+      mediaInFlightRef.current.set(media.blobId, task);
+      try {
+        return await task;
+      } finally {
+        mediaInFlightRef.current.delete(media.blobId);
+      }
+    },
+    [token]
+  );
+
+  async function encryptAndUploadMedia(
+    rawBlob: Blob,
+    opts: {
+      kind: 'voice' | 'image' | 'video' | 'file';
+      filename: string;
+      mimeType: string;
+      durationSec?: number;
+      waveform?: number[];
+      width?: number;
+      height?: number;
+    }
+  ) {
+    if (!activeChannel || !identity || !token) return;
+    setSending(true);
+    try {
+      setUploadStatus(`INITIALIZING BLOB UPLOAD (${opts.filename})...`);
+      const initRes = await apiFetch<{
+        blob_id: string;
+        chunk_size_bytes: number;
+        max_attachment_bytes: number;
+      }>(`/api/v1/channels/${activeChannel.id}/blobs`, {
+        method: 'POST',
+        body: '{}',
+      });
+
+      if (rawBlob.size > initRes.max_attachment_bytes) {
+        throw new Error(
+          `File exceeds limit (${formatBytes(initRes.max_attachment_bytes)})`
+        );
+      }
+
+      const chunkSize = initRes.chunk_size_bytes || 4 * 1024 * 1024;
+      const chunkCount = Math.max(1, Math.ceil(rawBlob.size / chunkSize));
+      const fileKey = generateRandomBytes(32);
+      const baseIv = generateRandomBytes(12);
+      const chunkHashes: string[] = [];
+      let totalCipherBytes = 0;
+
+      for (let i = 0; i < chunkCount; i++) {
+        setUploadStatus(`ENCRYPTING & UPLOADING CHUNK ${i + 1}/${chunkCount}...`);
+        const slice = rawBlob.slice(i * chunkSize, (i + 1) * chunkSize);
+        const plainBytes = new Uint8Array(await slice.arrayBuffer());
+        const cipherBytes = await encryptMediaChunk(
+          plainBytes,
+          fileKey,
+          baseIv,
+          initRes.blob_id,
+          i,
+          i === chunkCount - 1
+        );
+        totalCipherBytes += cipherBytes.byteLength;
+        chunkHashes.push(await sha256Hex(cipherBytes));
+
+        const putRes = await fetch(`/api/v1/blobs/${initRes.blob_id}/chunks/${i}`, {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/octet-stream',
+          },
+          body: cipherBytes.slice().buffer,
+        });
+        if (!putRes.ok) {
+          throw new Error(`Upload chunk ${i} failed (HTTP ${putRes.status})`);
+        }
+      }
+
+      const cipherSha256 = await sha256Hex(new TextEncoder().encode(chunkHashes.join(':')));
+      await apiFetch(`/api/v1/blobs/${initRes.blob_id}/complete`, {
+        method: 'POST',
+        body: JSON.stringify({
+          chunk_count: chunkCount,
+          total_bytes: totalCipherBytes,
+          cipher_sha256: cipherSha256,
+        }),
+      });
+
+      const mediaMeta: MediaAttachment = {
+        blobId: initRes.blob_id,
+        kind: opts.kind,
+        filename: opts.filename,
+        mimeType: opts.mimeType,
+        sizeBytes: rawBlob.size,
+        chunkCount,
+        fileKeyB64: bytesToBase64(fileKey),
+        baseIvB64: bytesToBase64(baseIv),
+        cipherSha256,
+        durationSec: opts.durationSec,
+        waveform: opts.waveform,
+        width: opts.width,
+        height: opts.height,
+      };
+
+      await broadcastEncryptedPayload(activeChannel, {
+        v: 1,
+        text: draftText.trim(),
+        media: mediaMeta,
+        sentAt: Date.now(),
+      });
+      setDraftText('');
+      setSysNotice(`E2EE ${opts.kind.toUpperCase()} DISPATCHED`);
+    } catch (err) {
+      setSysNotice(err instanceof Error ? err.message : 'MEDIA UPLOAD FAILED');
+    } finally {
+      setUploadStatus('');
+      setSending(false);
+    }
+  }
+
+  async function processAndSendFile(file: File) {
+    if (file.type.startsWith('image/')) {
+      setUploadStatus('STRIPPING EXIF METADATA LOCALLY...');
+      const clean = await stripImageExif(file);
+      const ext = clean.blob.type === 'image/png' ? 'png' : 'webp';
+      const base = file.name.replace(/\.[^.]+$/, '') || 'image';
+      await encryptAndUploadMedia(clean.blob, {
+        kind: 'image',
+        filename: `${base}.${ext}`,
+        mimeType: clean.blob.type || file.type,
+        width: clean.width,
+        height: clean.height,
+      });
+      return;
+    }
+    const kind = file.type.startsWith('video/')
+      ? 'video'
+      : file.type.startsWith('audio/')
+      ? 'voice'
+      : 'file';
+    await encryptAndUploadMedia(file, {
+      kind,
+      filename: file.name || 'attachment.bin',
+      mimeType: file.type || 'application/octet-stream',
+    });
+  }
+
+  function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) {
+      void processAndSendFile(file);
+    }
+  }
+
+  function handleComposerPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.kind === 'file' && it.type.startsWith('image/')) {
+        const pasted = it.getAsFile();
+        if (pasted) {
+          e.preventDefault();
+          void processAndSendFile(pasted);
+          return;
+        }
+      }
+    }
+  }
+
+  async function startVoiceRecording() {
+    if (recording || !navigator.mediaDevices?.getUserMedia) {
+      setSysNotice('MICROPHONE API UNAVAILABLE');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioStreamRef.current = stream;
+      recSamplesRef.current = [];
+      recSendIntentRef.current = false;
+      recStartRef.current = Date.now();
+      setRecSeconds(0);
+      setRecBars(Array(40).fill(18));
+      setRecording(true);
+
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 128;
+      source.connect(analyser);
+      const dataArr = new Uint8Array(analyser.frequencyBinCount);
+
+      const mimeCandidate = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : '';
+      const recorder = mimeCandidate
+        ? new MediaRecorder(stream, { mimeType: mimeCandidate })
+        : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      recorder.onstop = () => {
+        const shouldSend = recSendIntentRef.current;
+        const durationSec = Math.max(1, (Date.now() - recStartRef.current) / 1000);
+        const waveform = resampleWaveform(recSamplesRef.current, 40);
+        const blobType = recorder.mimeType || 'audio/webm';
+
+        if (recTimerRef.current) {
+          window.clearInterval(recTimerRef.current);
+          recTimerRef.current = null;
+        }
+        stream.getTracks().forEach((t) => t.stop());
+        void ctx.close().catch(() => {});
+        audioStreamRef.current = null;
+        audioCtxRef.current = null;
+        mediaRecorderRef.current = null;
+        setRecording(false);
+
+        if (shouldSend && chunks.length > 0) {
+          const voiceBlob = new Blob(chunks, { type: blobType });
+          const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+          void encryptAndUploadMedia(voiceBlob, {
+            kind: 'voice',
+            filename: `voice-${stamp}.webm`,
+            mimeType: blobType,
+            durationSec,
+            waveform,
+          });
+        }
+      };
+
+      recTimerRef.current = window.setInterval(() => {
+        analyser.getByteTimeDomainData(dataArr);
+        let peak = 0;
+        for (let i = 0; i < dataArr.length; i++) {
+          const amp = Math.abs(dataArr[i] - 128) / 128;
+          if (amp > peak) peak = amp;
+        }
+        const scaled = Math.max(12, Math.min(100, Math.round(peak * 220)));
+        recSamplesRef.current.push(scaled);
+        setRecBars(resampleWaveform(recSamplesRef.current, 40));
+        setRecSeconds(Math.floor((Date.now() - recStartRef.current) / 1000));
+      }, 120);
+
+      recorder.start(250);
+    } catch (err) {
+      setRecording(false);
+      setSysNotice(err instanceof Error ? err.message : 'MIC PERMISSION DENIED');
+    }
+  }
+
+  function stopVoiceRecording(send: boolean) {
+    recSendIntentRef.current = send;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    } else {
+      setRecording(false);
     }
   }
 
@@ -1620,6 +2216,14 @@ export default function App() {
                           <div className="log-body">{item.decrypted.text}</div>
                         )}
 
+                        {item.decrypted?.media && (
+                          <MediaAttachmentView
+                            media={item.decrypted.media}
+                            loadUrl={decryptMediaToURL}
+                            onZoomImage={(u) => setLightboxUrl(u)}
+                          />
+                        )}
+
                         {code && (
                           <div className="code-frame">
                             <div className="code-bar">
@@ -1776,6 +2380,50 @@ export default function App() {
             </div>
 
             <form className="composer-dock" onSubmit={handleSendMessage}>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,video/*,audio/*,*/*"
+                style={{ display: 'none' }}
+                onChange={handleFileSelected}
+              />
+
+              {uploadStatus && <div className="upload-bar">[E2EE] {uploadStatus}</div>}
+
+              {recording && (
+                <div className="rec-dock">
+                  <div style={{ display: 'flex', alignItems: 'center', fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
+                    <span className="rec-dot" />
+                    <span>REC {formatDuration(recSeconds)}</span>
+                  </div>
+                  <div className="wave-bars" style={{ maxWidth: 320 }}>
+                    {recBars.map((h, i) => (
+                      <div
+                        key={i}
+                        className="wave-bar played"
+                        style={{ height: `${Math.max(15, h)}%` }}
+                      />
+                    ))}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => stopVoiceRecording(false)}
+                    >
+                      CANCEL
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-tactical"
+                      onClick={() => stopVoiceRecording(true)}
+                    >
+                      SEND VOICE -&gt;
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {attachCodeOpen && (
                 <div className="snippet-dock">
                   <div className="snippet-controls">
@@ -1825,11 +2473,35 @@ export default function App() {
                 >
                   {attachCodeOpen ? '[- CODE]' : '[+ CODE]'}
                 </button>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ height: 38 }}
+                  disabled={sending || recording}
+                  title="Attach encrypted photo, video, or file (you can also paste screenshots with Ctrl+V)"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  [+ MEDIA]
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${recording ? 'btn-danger' : ''}`}
+                  style={{ height: 38 }}
+                  disabled={sending}
+                  title="Record encrypted voice message"
+                  onClick={() => {
+                    if (recording) stopVoiceRecording(true);
+                    else void startVoiceRecording();
+                  }}
+                >
+                  {recording ? '[STOP]' : '[MIC]'}
+                </button>
                 <textarea
                   className="composer-input"
-                  placeholder={`Transmit encrypted message to //${activeChannel?.slug || 'channel'} (Enter to send)...`}
+                  placeholder={`Transmit encrypted message, code, or paste screenshot (Ctrl+V) to //${activeChannel?.slug || 'channel'}...`}
                   value={draftText}
                   onChange={(e) => setDraftText(e.target.value)}
+                  onPaste={handleComposerPaste}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
@@ -2414,6 +3086,11 @@ export default function App() {
         </div>
       </footer>
       {renderDesktopModal()}
+      {lightboxUrl && (
+        <div className="lightbox-backdrop" onClick={() => setLightboxUrl('')}>
+          <img src={lightboxUrl} alt="Decrypted preview" className="lightbox-img" />
+        </div>
+      )}
     </div>
   );
 }

@@ -147,7 +147,7 @@ Deep dive: **[`docs/CRYPTOGRAPHY.md`](docs/CRYPTOGRAPHY.md)**.
 ## Quickstart (Target CLI & Docker)
 
 > [!TIP]
-> **Project Status:** **v0.3.0 Desktop & Forge** is live! Includes the **DevBunker Desktop App (`Setup.exe` / `AppImage`)** with frameless tactical window, auto-managed embedded Go server, background Windows tray icon ("Show hidden icons"), auto-start toggle, Local/Remote node switcher, plus E2EE messenger, Local Git Forge (HTTP + SSH), one-click **Push from Chat to Repo**, and `SQLite` <-> `PostgreSQL` switching.
+> **Project Status:** **Phase 3 (v0.4.0)** is live! Adds **End-to-End Encrypted Voice Notes (live waveform + 1x/1.5x/2x player), Photos/Screenshots (Ctrl+V paste + local EXIF stripping + zoom), Video Streaming, and Pluggable `LocalFS` <-> `S3/MinIO` SigV4 Chunk Store** - all shipped inside the **DevBunker Desktop (`Setup.exe` / `AppImage`)** & single-binary Go node.
 
 ### Option 1: Install DevBunker Desktop (Recommended)
 1. Download **`DevBunker-Setup-windows-x64.exe`** (or **`DevBunker-Desktop-linux-x86_64.AppImage`**) from **[GitHub Releases](https://github.com/Raul894123/DevBunker/releases)**.
@@ -215,8 +215,8 @@ Need to scale from `SQLite` to `PostgreSQL` later? Run one command:
 - [x] **Phase 1 - Core E2EE Messenger, Code Snippets & `SQLite`/`Postgres` Layer** *(Complete - v0.1)*
 - [x] **Phase 2 - Embedded Git Server (HTTP/SSH) & One-Click "Push from Chat"** *(Complete - v0.2)*
 - [x] **Desktop App (`v0.3`) - Frameless Tactical Client, Embedded Server, Background Tray & Installer (`Setup.exe`)** *(Complete - v0.3)*
-- [ ] **Phase 3 - Encrypted Voice Notes, Photos & Streaming Video (`LocalFS` + `S3`)** *(Next Up)*
-- [ ] **Phase 4 - 500-Dev Org Suite: Full MLS TreeKEM, PR Threads, RBAC & OIDC** *(v1.0)*
+- [x] **Phase 3 - Encrypted Voice Notes, Photos & Streaming Video (`LocalFS` + `S3` SigV4 Chunk Store)** *(Complete - v0.4)*
+- [ ] **Phase 4 - 500-Dev Org Suite: Full MLS TreeKEM, PR Threads, RBAC & OIDC** *(Next Up - v1.0)*
 
 ---
 

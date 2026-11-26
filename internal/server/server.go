@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/Raul894123/DevBunker/internal/auth"
+	"github.com/Raul894123/DevBunker/internal/blob"
 	"github.com/Raul894123/DevBunker/internal/chat"
 	"github.com/Raul894123/DevBunker/internal/config"
 	"github.com/Raul894123/DevBunker/internal/git"
@@ -33,17 +35,19 @@ type Server struct {
 	cfg       config.Config
 	store     storage.Store
 	forge     *git.Forge
+	blobs     blob.Store
 	tokens    *auth.TokenManager
 	hub       *chat.Hub
 	webFS     fs.FS
 	startedAt time.Time
 }
 
-func New(cfg config.Config, store storage.Store, forge *git.Forge, tokens *auth.TokenManager, webFS fs.FS) *Server {
+func New(cfg config.Config, store storage.Store, forge *git.Forge, blobs blob.Store, tokens *auth.TokenManager, webFS fs.FS) *Server {
 	s := &Server{
 		cfg:       cfg,
 		store:     store,
 		forge:     forge,
+		blobs:     blobs,
 		tokens:    tokens,
 		hub:       chat.NewHub(),
 		webFS:     webFS,
@@ -111,6 +115,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/ssh-keys", s.withAuth(s.handleCreateSSHKey))
 	mux.HandleFunc("DELETE /api/v1/ssh-keys/{id}", s.withAuth(s.handleDeleteSSHKey))
 
+	// Encrypted Chunked Media Blobs (Phase 3: Voice, Photos, Video)
+	mux.HandleFunc("POST /api/v1/channels/{id}/blobs", s.withAuth(s.handleInitBlob))
+	mux.HandleFunc("PUT /api/v1/blobs/{blobId}/chunks/{index}", s.withAuth(s.handlePutBlobChunk))
+	mux.HandleFunc("POST /api/v1/blobs/{blobId}/complete", s.withAuth(s.handleCompleteBlob))
+	mux.HandleFunc("GET /api/v1/blobs/{blobId}/chunks/{index}", s.withAuth(s.handleGetBlobChunk))
+
 	// Real-time WebSocket E2EE relay
 	mux.HandleFunc("GET /api/v1/ws", s.handleWebSocket)
 
@@ -140,7 +150,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		if s.cfg.Server.AirGapped {
 			w.Header().Set("Content-Security-Policy",
-				"default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:;")
+				"default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:;")
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -182,7 +192,7 @@ func (s *Server) handleNodeStatus(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":                 "DevBunker",
-		"version":              "0.3.0",
+		"version":              "0.4.0",
 		"initialized":          userCount > 0,
 		"user_count":           userCount,
 		"repo_count":           len(repos),
@@ -1106,6 +1116,179 @@ func (s *Server) handleDeleteSSHKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+}
+
+// --- Phase 3: Encrypted Chunked Media Handlers ---
+
+func (s *Server) handleInitBlob(w http.ResponseWriter, r *http.Request) {
+	if s.blobs == nil {
+		writeError(w, http.StatusServiceUnavailable, "media blob store is disabled")
+		return
+	}
+	claims := getClaims(r)
+	chID := r.PathValue("id")
+	ctx := r.Context()
+
+	ok, err := s.store.IsChannelMember(ctx, chID, claims.UserID)
+	if err != nil || !ok {
+		writeError(w, http.StatusForbidden, "not a member of this channel")
+		return
+	}
+
+	rawID, err := auth.GenerateRandomCode(12)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "generate blob id failed")
+		return
+	}
+	blobID := "blob_" + rawID
+
+	rec := storage.EncryptedBlob{
+		ID:            blobID,
+		ChannelID:     chID,
+		UploaderID:    claims.UserID,
+		StorageDriver: s.blobs.DriverName(),
+		Completed:     false,
+		CreatedAt:     time.Now().UnixMilli(),
+	}
+	if err := s.store.CreateBlob(ctx, rec); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	chunkMB := s.cfg.Media.ChunkSizeMB
+	if chunkMB <= 0 {
+		chunkMB = 4
+	}
+	maxMB := s.cfg.Media.MaxAttachmentMB
+	if maxMB <= 0 {
+		maxMB = 512
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"blob_id":              blobID,
+		"chunk_size_bytes":     chunkMB * 1024 * 1024,
+		"max_attachment_bytes": int64(maxMB) * 1024 * 1024,
+	})
+}
+
+func (s *Server) handlePutBlobChunk(w http.ResponseWriter, r *http.Request) {
+	if s.blobs == nil {
+		writeError(w, http.StatusServiceUnavailable, "media blob store is disabled")
+		return
+	}
+	claims := getClaims(r)
+	blobID := r.PathValue("blobId")
+	idx, err := strconv.Atoi(r.PathValue("index"))
+	if err != nil || idx < 0 {
+		writeError(w, http.StatusBadRequest, "invalid chunk index")
+		return
+	}
+
+	ctx := r.Context()
+	rec, err := s.store.GetBlob(ctx, blobID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "blob not found")
+		return
+	}
+	if rec.UploaderID != claims.UserID {
+		writeError(w, http.StatusForbidden, "only the uploader can write chunks")
+		return
+	}
+	if rec.Completed {
+		writeError(w, http.StatusConflict, "blob upload is already finalized")
+		return
+	}
+
+	chunkMB := s.cfg.Media.ChunkSizeMB
+	if chunkMB <= 0 {
+		chunkMB = 4
+	}
+	maxChunk := int64(chunkMB+2) * 1024 * 1024
+	r.Body = http.MaxBytesReader(w, r.Body, maxChunk)
+
+	written, sumHex, err := s.blobs.PutChunk(ctx, blobID, idx, r.Body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"chunk_index": idx,
+		"bytes":       written,
+		"sha256":      sumHex,
+	})
+}
+
+func (s *Server) handleCompleteBlob(w http.ResponseWriter, r *http.Request) {
+	claims := getClaims(r)
+	blobID := r.PathValue("blobId")
+	ctx := r.Context()
+
+	rec, err := s.store.GetBlob(ctx, blobID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "blob not found")
+		return
+	}
+	if rec.UploaderID != claims.UserID {
+		writeError(w, http.StatusForbidden, "only the uploader can finalize this blob")
+		return
+	}
+
+	var req struct {
+		ChunkCount   int    `json:"chunk_count"`
+		TotalBytes   int64  `json:"total_bytes"`
+		CipherSHA256 string `json:"cipher_sha256"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if req.ChunkCount <= 0 {
+		req.ChunkCount = 1
+	}
+
+	if err := s.store.CompleteBlob(ctx, blobID, req.ChunkCount, req.TotalBytes, req.CipherSHA256); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"completed": true})
+}
+
+func (s *Server) handleGetBlobChunk(w http.ResponseWriter, r *http.Request) {
+	if s.blobs == nil {
+		writeError(w, http.StatusServiceUnavailable, "media blob store is disabled")
+		return
+	}
+	claims := getClaims(r)
+	blobID := r.PathValue("blobId")
+	idx, err := strconv.Atoi(r.PathValue("index"))
+	if err != nil || idx < 0 {
+		writeError(w, http.StatusBadRequest, "invalid chunk index")
+		return
+	}
+
+	ctx := r.Context()
+	rec, err := s.store.GetBlob(ctx, blobID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "blob not found")
+		return
+	}
+	ok, err := s.store.IsChannelMember(ctx, rec.ChannelID, claims.UserID)
+	if err != nil || !ok {
+		writeError(w, http.StatusForbidden, "not authorized for this channel")
+		return
+	}
+
+	rc, err := s.blobs.GetChunk(ctx, blobID, idx)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "chunk not found")
+		return
+	}
+	defer rc.Close()
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	_, _ = io.Copy(w, rc)
 }
 
 // --- Git Smart HTTP Endpoint (/git/<slug>.git/...) ---

@@ -68,7 +68,7 @@ if (Test-Path -LiteralPath "$repoRoot\desktop\package-lock.json") {
 Copy-Item -Path "$repoRoot\desktop\assets\*" -Destination "$stageRoot\desktop\assets" -Recurse -Force
 cmd /c mklink /J "`"$stageRoot\desktop\node_modules`"" "`"$repoRoot\desktop\node_modules`"" | Out-Null
 
-Write-Host "[6/6] Packaging Windows NSIS installer (DevBunker-Setup-0.3.0.exe)..."
+Write-Host "[6/6] Packaging Windows NSIS installer (DevBunker-Setup-0.4.0.exe)..."
 $oldTemp = $env:TEMP
 $oldTmp = $env:TMP
 try {
@@ -90,7 +90,11 @@ try {
     if (-not $setupExe) {
         throw "NSIS installer was not created in $stageDist"
     }
-    $finalInstaller = "$repoRoot\dist\DevBunker-Setup-0.3.0.exe"
+    $finalInstaller = "$repoRoot\dist\DevBunker-Setup-0.4.0.exe"
+    $oldInstaller = "$repoRoot\dist\DevBunker-Setup-0.3.0.exe"
+    if (Test-Path -LiteralPath $oldInstaller) {
+        Remove-Item -LiteralPath $oldInstaller -Force -ErrorAction SilentlyContinue
+    }
     Copy-Item -LiteralPath $setupExe.FullName -Destination $finalInstaller -Force
 
     if (Test-Path -LiteralPath "$stageDist\win-unpacked") {

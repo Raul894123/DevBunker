@@ -51,9 +51,12 @@ type MediaConfig struct {
 }
 
 type S3Config struct {
-	Endpoint string `toml:"endpoint"`
-	Bucket   string `toml:"bucket"`
-	Region   string `toml:"region"`
+	Endpoint  string `toml:"endpoint"`
+	Bucket    string `toml:"bucket"`
+	Region    string `toml:"region"`
+	AccessKey string `toml:"access_key"`
+	SecretKey string `toml:"secret_key"`
+	PathStyle bool   `toml:"path_style"`
 }
 
 type SecurityConfig struct {
@@ -92,9 +95,10 @@ func Default() Config {
 			MaxAttachmentMB: 512,
 			ChunkSizeMB:     4,
 			S3: S3Config{
-				Endpoint: "https://minio.internal.lan:9000",
-				Bucket:   "devbunker-e2ee-blobs",
-				Region:   "us-east-1",
+				Endpoint:  "https://minio.internal.lan:9000",
+				Bucket:    "devbunker-e2ee-blobs",
+				Region:    "us-east-1",
+				PathStyle: true,
 			},
 		},
 		Security: SecurityConfig{
@@ -145,6 +149,21 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	if v := os.Getenv("DEVBUNKER_MEDIA_DRIVER"); v != "" {
 		cfg.Media.Driver = strings.ToLower(strings.TrimSpace(v))
+	}
+	if v := os.Getenv("DEVBUNKER_MEDIA_S3_ENDPOINT"); v != "" {
+		cfg.Media.S3.Endpoint = v
+	}
+	if v := os.Getenv("DEVBUNKER_MEDIA_S3_BUCKET"); v != "" {
+		cfg.Media.S3.Bucket = v
+	}
+	if v := os.Getenv("DEVBUNKER_MEDIA_S3_REGION"); v != "" {
+		cfg.Media.S3.Region = v
+	}
+	if v := os.Getenv("DEVBUNKER_MEDIA_S3_ACCESS_KEY"); v != "" {
+		cfg.Media.S3.AccessKey = v
+	}
+	if v := os.Getenv("DEVBUNKER_MEDIA_S3_SECRET_KEY"); v != "" {
+		cfg.Media.S3.SecretKey = v
 	}
 	if v := os.Getenv("DEVBUNKER_SECURITY_REGISTRATION_MODE"); v != "" {
 		cfg.Security.RegistrationMode = strings.ToLower(strings.TrimSpace(v))
@@ -215,6 +234,9 @@ chunk_size_mb = 4
 endpoint = "https://minio.internal.lan:9000"
 bucket = "devbunker-e2ee-blobs"
 region = "us-east-1"
+access_key = ""
+secret_key = ""
+path_style = true
 
 [security]
 default_cipher_suite = "MLS_128_X25519_AES256GCM_SHA256_Ed25519"

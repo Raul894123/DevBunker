@@ -58,7 +58,7 @@ docker compose up -d --build
 
 Requires `Go 1.24+`, `Node.js 20+`, `Python 3`, and `git`:
 
-- **Windows Desktop `Setup.exe`:** `.\build-desktop.ps1` (outputs `dist\DevBunker-Setup-0.3.0.exe`)
+- **Windows Desktop `Setup.exe`:** `.\build-desktop.ps1` (outputs `dist\DevBunker-Setup-0.4.0.exe`)
 - **Windows Server CLI:** `.\build.ps1`
 - **Linux / macOS Server CLI:** `chmod +x build.sh && ./build.sh`
 
@@ -74,6 +74,8 @@ Requires `Go 1.24+`, `Node.js 20+`, `Python 3`, and `git`:
 ## 6. E2EE Messenger & One-Click "Push to Repo"
 
 Inside **`[01 // MESSENGER]`**:
+- Click **`[MIC]`** to record an E2EE voice note with live waveform, seekable playback, and `1X/1.5X/2X` speed toggle.
+- Click **`[+ MEDIA]`** (or press **`Ctrl+V`** with a screenshot) to strip EXIF metadata locally, encrypt into `4 MB` `AES-256-GCM` chunks (`LocalFS` or `S3/MinIO`), and share photos, videos, and files.
 - Click **`[+ CODE]`** to attach source code or a `.diff` patch to an encrypted message.
 - Click **`RAW`** on any message row to verify the raw `AES-256-GCM` ciphertext and `ECDSA-P256` signature stored in SQLite/PostgreSQL.
 - Click **`PUSH TO REPO ->`** on any code block in chat -> choose target repository, branch (`main` or a new feature branch), mode (`FILE` or `PATCH`), and commit message -> click **`COMMIT & SYNC ->`**. DevBunker atomically commits directly onto the bare repository and posts an encrypted **`[GIT // SYNC]`** card with **`INSPECT DIFF ->`**.
