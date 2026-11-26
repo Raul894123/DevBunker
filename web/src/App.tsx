@@ -289,13 +289,23 @@ export default function App() {
       setCurrentUser(null);
       return;
     }
-    apiFetch<{ user: User }>('/api/v1/me')
-      .then((res) => setCurrentUser(res.user))
-      .catch(() => {
-        localStorage.removeItem(TOKEN_STORAGE_KEY);
-        setToken('');
-        setCurrentUser(null);
-      });
+    if (token) {
+      apiFetch<{ user: User }>('/api/v1/me')
+        .then(async (res) => {
+          if (window.crypto?.subtle) {
+            const scopedId = await getOrCreateDeviceIdentity(res.user.username);
+            setIdentity(scopedId);
+          }
+          setCurrentUser(res.user);
+        })
+        .catch(() => {
+          localStorage.removeItem(TOKEN_STORAGE_KEY);
+          setToken('');
+          setCurrentUser(null);
+        });
+    } else {
+      setCurrentUser(null);
+    }
   }, [token, apiFetch]);
 
   const ensureChannelEpochKey = useCallback(
@@ -589,13 +599,15 @@ export default function App() {
 
   async function handleAuthSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!identity) {
+    if (!window.crypto?.subtle) {
       setAuthError('WebCrypto unavailable. Access via localhost or HTTPS.');
       return;
     }
     setAuthError('');
     setAuthBusy(true);
     try {
+      const scopedIdentity = await getOrCreateDeviceIdentity(username);
+      setIdentity(scopedIdentity);
       const endpoint = authMode === 'register' ? '/api/v1/auth/register' : '/api/v1/auth/login';
       const res = await apiFetch<{ token: string; user: User }>(endpoint, {
         method: 'POST',
@@ -604,11 +616,11 @@ export default function App() {
           display_name: displayName || username,
           password,
           invite_code: inviteCode,
-          device_id: identity.deviceId,
+          device_id: scopedIdentity.deviceId,
           device_label: navigator.platform || 'Workstation',
-          identity_pub_key: identity.identityPublicSpkiB64,
-          exchange_pub_key: identity.exchangePublicSpkiB64,
-          fingerprint: identity.fingerprint,
+          identity_pub_key: scopedIdentity.identityPublicSpkiB64,
+          exchange_pub_key: scopedIdentity.exchangePublicSpkiB64,
+          fingerprint: scopedIdentity.fingerprint,
         }),
       });
       localStorage.setItem(TOKEN_STORAGE_KEY, res.token);
@@ -917,7 +929,7 @@ export default function App() {
       setSysNotice('PASSPHRASE MUST BE 8+ CHARS');
       return;
     }
-    const json = await exportEncryptedKeyBackup(backupPass);
+    const json = await exportEncryptedKeyBackup(backupPass, currentUser?.username || 'default');
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

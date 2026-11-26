@@ -16,7 +16,7 @@
 
 <br />
 
-**[English](README.md)** | **[Русский](README.ru.md)**
+**[English](README.md)** | **[Русский](README.ru.md)** | **[Скачать (Releases)](https://github.com/Raul894123/DevBunker/releases)** | **[Полная инструкция (RU)](docs/MANUAL.ru.md)**
 
 [**Зачем нужен DevBunker?**](#зачем-нужен-devbunker) - [**Превью интерфейса**](#превью-рабочего-пространства) - [**Архитектура**](#архитектура-системы) - [**Шифрование E2EE**](#криптография-на-века) - [**Быстрый старт**](#быстрый-старт) - [**Дорожная карта**](#дорожная-карта-проекта)
 
@@ -199,7 +199,8 @@ local_dir = "./data/blobs"
 | **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** | Топология сервера, WebSocket-ретранслятор, Git-движок, абстракция БД и S3 |
 | **[`docs/CRYPTOGRAPHY.md`](docs/CRYPTOGRAPHY.md)** | Модель угроз, деревья ключей MLS (RFC 9420), шифрование медиа и постквантовый задел |
 | **[`docs/SPECIFICATION.md`](docs/SPECIFICATION.md)** | Структура папок кода, ER-диаграмма таблиц БД, API и детальный план версий |
-| **[`docs/QUICKSTART_GUIDE.md`](docs/QUICKSTART_GUIDE.md)** | Установка бинарником, Docker Compose, автономный LAN-режим и бэкапы |
+| **[`docs/MANUAL.ru.md`](docs/MANUAL.ru.md)** | **Полная пошаговая инструкция на русском (установка, инвайты, Git HTTP/SSH, LAN HTTPS, Postgres)** |
+| **[`docs/QUICKSTART_GUIDE.md`](docs/QUICKSTART_GUIDE.md)** | Краткий гайд по установке на английском языке |
 | **[`SECURITY.md`](SECURITY.md)** | Декларация независимости пользователей, гарантия отсутствия телеметрии и аудит |
 
 ---

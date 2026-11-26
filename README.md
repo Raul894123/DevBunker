@@ -16,7 +16,7 @@
 
 <br />
 
-**[English](README.md)** | **[Русский](README.ru.md)**
+**[English](README.md)** | **[Русский](README.ru.md)** | **[Download Releases](https://github.com/Raul894123/DevBunker/releases)** | **[Full Manual (EN)](docs/QUICKSTART_GUIDE.md)** | **[Инструкция (RU)](docs/MANUAL.ru.md)**
 
 [**Why DevBunker?**](#why-devbunker) - [**Workspace Preview**](#code-native-workspace-preview) - [**Architecture**](#system-architecture) - [**E2EE Security**](#cryptography-built-for-decades) - [**Quickstart**](#quickstart-target-cli--docker) - [**Roadmap**](#project-roadmap)
 
@@ -199,7 +199,8 @@ Need to scale from `SQLite` to `PostgreSQL` later? Run one command:
 | **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** | System topology, WebSocket relay, Git engine, DB & S3 abstraction layers |
 | **[`docs/CRYPTOGRAPHY.md`](docs/CRYPTOGRAPHY.md)** | Threat model, MLS (RFC 9420) ratchet trees, chunked media E2EE, PQ readiness |
 | **[`docs/SPECIFICATION.md`](docs/SPECIFICATION.md)** | Directory layout, ER database diagram, REST/WS/Git APIs, full roadmap |
-| **[`docs/QUICKSTART_GUIDE.md`](docs/QUICKSTART_GUIDE.md)** | Binary, Docker Compose, LAN air-gap mode, engine migration & backups |
+| **[`docs/QUICKSTART_GUIDE.md`](docs/QUICKSTART_GUIDE.md)** | Complete installation & operations manual (Binary, Docker, Git HTTP/SSH, LAN TLS, Postgres) |
+| **[`docs/MANUAL.ru.md`](docs/MANUAL.ru.md)** | Complete step-by-step Russian installation & user manual |
 | **[`SECURITY.md`](SECURITY.md)** | Sovereign autonomy pledge, zero-telemetry guarantee & vulnerability reporting |
 
 ---

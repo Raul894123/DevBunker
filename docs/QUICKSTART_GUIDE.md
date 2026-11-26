@@ -1,103 +1,109 @@
-# DevBunker Self-Hosting & Quickstart Guide
+# DevBunker Complete Installation & Operations Manual
 
-> **Note:** DevBunker is currently in active initial development (Phase 1 MVP). This guide documents the target deployment workflows designed into the CLI and configuration architecture.
-
----
-
-## 1. Choosing Your Deployment Profile
-
-DevBunker is engineered so you never have to re-architect your tools as your team grows:
-
-- **Small Team (2 - 25 developers):** Download a single binary, run `devbunker init && devbunker serve`. Uses embedded `SQLite` (WAL mode) and local disk storage. Zero external dependencies.
-- **Medium / Enterprise Team (50 - 500+ developers):** Deploy via Docker Compose or Linux `systemd` connected to `PostgreSQL` and `S3 / MinIO` object storage for terabytes of encrypted voice, photo, and video history.
+> **Scope:** Step-by-step instructions to download, deploy, operate, and scale your own sovereign **DevBunker** node - from a 2-minute single-binary launch for a small team to a 500-developer `PostgreSQL` organization deployment.
 
 ---
 
-## 2. Option A: Single Binary Setup (2 Minutes)
+## 1. Option A: Download Prebuilt Single Binary (2 Minutes)
 
-Ideal for a home server, office mini-PC, Raspberry Pi, or cloud VPS.
+Everything (embedded web workspace, E2EE WebSocket relay, `SQLite` engine, and Git HTTP/SSH server) ships in **one static binary (~16 MB)**. Only standard `git` needs to be present on your host PATH for repository operations.
 
+### Windows (PowerShell)
+1. Download `devbunker-windows-amd64.exe` from **[GitHub Releases](https://github.com/Raul894123/DevBunker/releases)** into a dedicated folder (e.g. `C:\DevBunker\devbunker.exe`).
+2. Run:
+```powershell
+.\devbunker.exe init
+.\devbunker.exe serve
+```
+3. Open **http://localhost:8080** in your browser. *(Use `--port 8088` if port `8080` is already in use.)*
+
+### Linux & macOS
 ```bash
-# 1. Create a directory for your bunker
 mkdir -p ~/devbunker && cd ~/devbunker
+curl -LO https://github.com/Raul894123/DevBunker/releases/latest/download/devbunker-linux-amd64
+mv devbunker-linux-amd64 devbunker && chmod +x devbunker
 
-# 2. Generate default config (devbunker.toml) and SSH host keys
 ./devbunker init
-
-# 3. Launch the server (Web UI + E2EE Relay + Git HTTP/SSH)
 ./devbunker serve
 ```
-
-Open `https://localhost:8443` in your browser to create the first administrator account and generate your local E2EE device keys.
+Open **http://localhost:8080**.
 
 ---
 
-## 3. Option B: Docker Compose (Production Ready)
-
-```yaml
-services:
-  devbunker:
-    image: ghcr.io/raul894123/devbunker:latest
-    container_name: devbunker
-    restart: unless-stopped
-    ports:
-      - "8443:8443"   # Web UI, E2EE WebSocket Relay & Git HTTPS
-      - "2222:2222"   # Built-in Git SSH Server
-    volumes:
-      - ./data:/var/lib/devbunker
-    environment:
-      - DEVBUNKER_DATABASE_DRIVER=sqlite
-      - DEVBUNKER_MEDIA_DRIVER=local
-```
-
-Start in the background:
+## 2. Option B: Docker Compose
 
 ```bash
-docker compose up -d
+git clone https://github.com/Raul894123/DevBunker.git
+cd DevBunker/deploy
+docker compose up -d --build
+```
+- Web UI, E2EE Relay & Git Smart HTTP: `http://localhost:8080`
+- Built-in Git SSH Server: `ssh://git@localhost:2222`
+
+---
+
+## 3. Option C: Build From Source (1 Command)
+
+Requires `Go 1.24+`, `Node.js 20+`, and `git`:
+
+- **Windows:** `.\build.ps1`
+- **Linux / macOS:** `chmod +x build.sh && ./build.sh`
+
+---
+
+## 4. First-Run Provisioning & Team Onboarding
+
+1. **Initialize Owner Account:** Open `http://localhost:8080`. On an uninitialized node, DevBunker presents **`INITIALIZE BUNKER`**. Create your username and passphrase (hashed server-side via `Argon2id`). Your browser generates local `ECDSA P-256` & `ECDH P-256` keys and provisions `#general`, `git/core-repo`, and bare repository `core-repo.git`.
+2. **Invite Teammates:** Click **`+ INVITE`** in the left `ROSTER` panel (or go to **`[03 // ACCESS & SSH]`**) to copy a `BUNKER-XXXXXXXX` token. Teammates select **`02 / JOIN INVITE`** on the login screen; your active client automatically wraps and shares channel epoch keys for their device public key.
+
+---
+
+## 5. E2EE Messenger & One-Click "Push to Repo"
+
+Inside **`[01 // MESSENGER]`**:
+- Click **`[+ CODE]`** to attach source code or a `.diff` patch to an encrypted message.
+- Click **`RAW`** on any message row to verify the raw `AES-256-GCM` ciphertext and `ECDSA-P256` signature stored in SQLite/PostgreSQL.
+- Click **`PUSH TO REPO ->`** on any code block in chat -> choose target repository, branch (`main` or a new feature branch), mode (`FILE` or `PATCH`), and commit message -> click **`COMMIT & SYNC ->`**. DevBunker atomically commits directly onto the bare repository and posts an encrypted **`[GIT // SYNC]`** card with **`INSPECT DIFF ->`**.
+
+---
+
+## 6. Using Git CLI & IDEs (Smart HTTP & Built-in SSH)
+
+Open **`[02 // GIT FORGE]`** to create bare repositories, inspect files/commits/diffs, or clone into VS Code / JetBrains / terminal:
+
+- **Smart HTTP Clone & Push** (authenticate with your DevBunker username + password):
+  ```bash
+  git clone http://localhost:8080/git/core-repo.git
+  ```
+- **Built-in SSH Clone & Push** (add your `~/.ssh/id_ed25519.pub` key in **`[03 // ACCESS & SSH]`** first):
+  ```bash
+  git clone ssh://git@localhost:2222/core-repo.git
+  ```
+
+---
+
+## 7. LAN / VPS HTTPS Reverse Proxy (Required for Non-Localhost Browsers)
+
+Modern browsers restrict `window.crypto.subtle` (WebCrypto E2EE) to `localhost` or **`https://`**. When serving teammates over LAN IP or a public domain, place **Caddy** in front of port `8080`:
+
+```caddyfile
+# Public domain (automatic Let's Encrypt TLS) or internal LAN IP (with `tls internal`)
+bunker.company.internal {
+    tls internal
+    reverse_proxy 127.0.0.1:8080
+}
 ```
 
 ---
 
-## 4. Scaling Up: Instant Database & Media Storage Switching
+## 8. Scaling to 200-500+ Developers (`SQLite` -> `PostgreSQL`)
 
-Started on a small laptop with `SQLite`, and now your company has 300 developers? Switch engines without losing a single repository or encrypted chat message:
+Migrate all users, E2EE keys, channels, repositories, and encrypted message history with cryptographic `SHA-256` verification in one command:
 
-### Step 1: Migrate Database (`SQLite` -> `PostgreSQL`)
 ```bash
 ./devbunker db switch \
   --from "sqlite://./data/devbunker.db" \
   --to "postgres://devbunker:strongpass@10.0.0.15:5432/devbunker?sslmode=require"
 ```
 
-### Step 2: Update `devbunker.toml`
-```toml
-[database]
-driver = "postgres"
-postgres_dsn = "postgres://devbunker:strongpass@10.0.0.15:5432/devbunker?sslmode=require"
-
-[media]
-driver = "s3"
-
-[media.s3]
-endpoint = "https://minio.internal.company:9000"
-bucket = "devbunker-encrypted-media"
-```
-
-Restart `devbunker` - all users, repositories, SSH keys, and E2EE channels resume immediately.
-
----
-
-## 5. Air-Gapped / Offline LAN Mode
-
-For defense, hardware, game studios, or strict R&D labs without internet access:
-1. Copy the `devbunker` binary onto the internal LAN machine via USB.
-2. Set `air_gapped = true` in `devbunker.toml`.
-3. Point team workstations to `https://192.168.1.50:8443` and `ssh://git@192.168.1.50:2222`.
-4. DevBunker makes **zero** external DNS queries, CDN requests, or update checks.
-
----
-
-## 6. Backups & Disaster Recovery
-
-- **Server Backup:** Run `./devbunker backup create --out /backups/bunker-2026-11-26.tar.zst` to capture a consistent snapshot of the database, bare Git repositories, and encrypted media blobs.
-- **Client Key Recovery:** Remember that chat and media are End-to-End Encrypted. Each developer is prompted on setup to save an `Argon2id`-encrypted Recovery Kit (24-word mnemonic or encrypted keyfile) so they can restore chat history if they lose their laptop.
+Then set `driver = "postgres"` and `postgres_dsn = "..."` in `devbunker.toml` and restart `./devbunker serve`.

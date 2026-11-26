@@ -71,8 +71,9 @@ function randomId(prefix: string): string {
   return `${prefix}_${bytesToHex(buf)}`;
 }
 
-export async function getOrCreateDeviceIdentity(): Promise<StoredDeviceIdentity> {
-  const raw = localStorage.getItem(STORAGE_KEY_BUNDLE);
+export async function getOrCreateDeviceIdentity(accountScope = 'default'): Promise<StoredDeviceIdentity> {
+  const scopeKey = `${STORAGE_KEY_BUNDLE}:${accountScope.trim().toLowerCase() || 'default'}`;
+  const raw = localStorage.getItem(scopeKey) || (accountScope === 'default' ? localStorage.getItem(STORAGE_KEY_BUNDLE) : null);
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as StoredDeviceIdentity;
@@ -116,7 +117,7 @@ export async function getOrCreateDeviceIdentity(): Promise<StoredDeviceIdentity>
     createdAt: Date.now(),
   };
 
-  localStorage.setItem(STORAGE_KEY_BUNDLE, JSON.stringify(identity));
+  localStorage.setItem(scopeKey, JSON.stringify(identity));
   return identity;
 }
 
@@ -352,8 +353,8 @@ export async function decryptAndVerifyMessage(
   return { payload, signatureVerified };
 }
 
-export async function exportEncryptedKeyBackup(passphrase: string): Promise<string> {
-  const identity = await getOrCreateDeviceIdentity();
+export async function exportEncryptedKeyBackup(passphrase: string, accountScope = 'default'): Promise<string> {
+  const identity = await getOrCreateDeviceIdentity(accountScope);
   const channelKeys = loadChannelKeyMap();
   const secretBundle = JSON.stringify({ identity, channelKeys });
 
