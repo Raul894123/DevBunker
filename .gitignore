@@ -27,6 +27,7 @@ go.work
 web/node_modules/
 web/dist/
 web/.vite/
+*.tsbuildinfo
 npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*
