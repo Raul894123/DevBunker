@@ -1,8 +1,12 @@
 <div align="center">
 
-<img src="assets/banner.svg" alt="DevBunker Banner" width="100%" />
+# DevBunker
 
-<br />
+### Self-Hosted E2EE Team Messenger & Local Git Forge in a Single Binary
+
+<sub>Built for teams of 2 to 500+ developers - your server, your keys, zero creator control.</sub>
+
+<br /><br />
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/LICENSE-MIT%20OR%20APACHE--2.0-10B981?style=for-the-badge&labelColor=0F172A)](LICENSE-MIT)
 [![Encryption: MLS E2EE](https://img.shields.io/badge/CRYPTO-MLS%20%2F%20X25519%20E2EE-8B5CF6?style=for-the-badge&labelColor=0F172A)](docs/CRYPTOGRAPHY.md)
@@ -142,8 +146,8 @@ Deep dive: **[`docs/CRYPTOGRAPHY.md`](docs/CRYPTOGRAPHY.md)**.
 
 ## Quickstart (Target CLI & Docker)
 
-> [!NOTE]
-> **Project Status:** Architecture & Specification Phase complete - **MVP v0.1 implementation in progress!** Star and watch the repository to follow code drops.
+> [!TIP]
+> **Project Status:** **Phase 1 MVP (v0.1.0)** is live! Includes the single-binary Go server, embedded TypeScript/React E2EE messenger, code/diff attachments, Argon2id auth, invite-only onboarding, and `SQLite` <-> `PostgreSQL` database switching.
 
 ### Run as a Single Binary
 ```bash
@@ -203,8 +207,8 @@ Need to scale from `SQLite` to `PostgreSQL` later? Run one command:
 ## Project Roadmap
 
 - [x] **Phase 0 - Architecture & Cryptographic Specification** *(Complete)*
-- [ ] **Phase 1 - Core E2EE Messenger, Code Snippets & `SQLite`/`Postgres` Layer** *(Next Up - MVP v0.1)*
-- [ ] **Phase 2 - Embedded Git Server (HTTP/SSH) & One-Click "Push from Chat"** *(v0.2)*
+- [x] **Phase 1 - Core E2EE Messenger, Code Snippets & `SQLite`/`Postgres` Layer** *(Complete - MVP v0.1)*
+- [ ] **Phase 2 - Embedded Git Server (HTTP/SSH) & One-Click "Push from Chat"** *(Next Up - v0.2)*
 - [ ] **Phase 3 - Encrypted Voice Notes, Photos & Streaming Video (`LocalFS` + `S3`)** *(v0.3)*
 - [ ] **Phase 4 - 500-Dev Org Suite: Full MLS TreeKEM, PR Threads, RBAC, OIDC & Desktop App** *(v1.0)*
 

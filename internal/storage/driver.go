@@ -1,0 +1,148 @@
+package storage
+
+import (
+	"context"
+	"errors"
+)
+
+var (
+	ErrNotFound      = errors.New("record not found")
+	ErrAlreadyExists = errors.New("record already exists")
+	ErrInvalidInvite = errors.New("invite code is invalid or already used")
+)
+
+type User struct {
+	ID           string `json:"id"`
+	Username     string `json:"username"`
+	DisplayName  string `json:"display_name"`
+	PasswordHash string `json:"password_hash,omitempty"`
+	Role         string `json:"role"` // "owner", "admin", "member"
+	CreatedAt    int64  `json:"created_at"`
+}
+
+type Device struct {
+	ID             string `json:"id"`
+	UserID         string `json:"user_id"`
+	Username       string `json:"username,omitempty"`
+	DisplayName    string `json:"display_name,omitempty"`
+	Label          string `json:"label"`
+	IdentityPubKey string `json:"identity_pub_key"` // Ed25519 / ECDSA SPKI Base64
+	ExchangePubKey string `json:"exchange_pub_key"` // X25519 / ECDH P-256 SPKI Base64
+	Fingerprint    string `json:"fingerprint"`      // SHA-256 hex prefix
+	CreatedAt      int64  `json:"created_at"`
+}
+
+type Invite struct {
+	Code      string `json:"code"`
+	CreatedBy string `json:"created_by"`
+	UsedBy    string `json:"used_by,omitempty"`
+	MaxUses   int    `json:"max_uses"`
+	Uses      int    `json:"uses"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+type Channel struct {
+	ID              string `json:"id"`
+	Slug            string `json:"slug"`
+	Topic           string `json:"topic"`
+	Kind            string `json:"kind"` // "repo" or "team"
+	CurrentEpoch    int64  `json:"current_epoch"`
+	CipherSuite     string `json:"cipher_suite"`
+	CreatedBy       string `json:"created_by"`
+	CreatedAt       int64  `json:"created_at"`
+	MemberCount     int    `json:"member_count,omitempty"`
+	EncryptedMsgCnt int64  `json:"encrypted_msg_count,omitempty"`
+}
+
+type WrappedEpochKey struct {
+	ChannelID        string `json:"channel_id"`
+	Epoch            int64  `json:"epoch"`
+	RecipientDevice  string `json:"recipient_device_id"`
+	SenderDevice     string `json:"sender_device_id"`
+	SenderExchangePK string `json:"sender_exchange_pub_key"`
+	WrappedKeyB64    string `json:"wrapped_key_b64"`
+	CreatedAt        int64  `json:"created_at"`
+}
+
+type EncryptedMessage struct {
+	SeqID              int64  `json:"seq_id"`
+	ID                 string `json:"id"`
+	ChannelID          string `json:"channel_id"`
+	SenderUserID       string `json:"sender_user_id"`
+	SenderUsername     string `json:"sender_username"`
+	SenderDisplayName  string `json:"sender_display_name"`
+	SenderDeviceID     string `json:"sender_device_id"`
+	Epoch              int64  `json:"epoch"`
+	CipherSuite        string `json:"cipher_suite"`
+	CiphertextEnvelope string `json:"ciphertext_envelope"` // Base64 AEAD envelope (text + code snippets)
+	SignatureB64       string `json:"signature_b64"`       // Device signature over envelope
+	HasCodeSnippet     bool   `json:"has_code_snippet"`    // Routing hint only (plaintext never exposed)
+	CreatedAt          int64  `json:"created_at"`
+}
+
+// Snapshot holds a full database export for lossless SQLite <-> PostgreSQL switching.
+type Snapshot struct {
+	Version          int                `json:"version"`
+	SourceDriver     string             `json:"source_driver"`
+	ExportedAt       int64              `json:"exported_at"`
+	Users            []User             `json:"users"`
+	Devices          []Device           `json:"devices"`
+	Invites          []Invite           `json:"invites"`
+	Channels         []Channel          `json:"channels"`
+	ChannelMembers   []ChannelMemberRow `json:"channel_members"`
+	WrappedEpochKeys []WrappedEpochKey  `json:"wrapped_epoch_keys"`
+	Messages         []EncryptedMessage `json:"messages"`
+	CiphertextSHA256 string             `json:"ciphertext_sha256"`
+}
+
+type ChannelMemberRow struct {
+	ChannelID string `json:"channel_id"`
+	UserID    string `json:"user_id"`
+	JoinedAt  int64  `json:"joined_at"`
+}
+
+// Store is the database-agnostic persistence contract implemented by SQLite and PostgreSQL.
+type Store interface {
+	DriverName() string
+	Migrate(ctx context.Context) error
+	Close() error
+
+	// Users & Onboarding
+	CountUsers(ctx context.Context) (int, error)
+	CreateUser(ctx context.Context, u User) error
+	GetUserByUsername(ctx context.Context, username string) (*User, error)
+	GetUserByID(ctx context.Context, id string) (*User, error)
+	ListUsers(ctx context.Context) ([]User, error)
+
+	// Invites
+	CreateInvite(ctx context.Context, inv Invite) error
+	ConsumeInvite(ctx context.Context, code, usedByUserID string) error
+	ListInvites(ctx context.Context) ([]Invite, error)
+
+	// Devices & Public Keys
+	UpsertDevice(ctx context.Context, d Device) error
+	GetDevice(ctx context.Context, id string) (*Device, error)
+	ListChannelDevices(ctx context.Context, channelID string) ([]Device, error)
+
+	// Channels & Membership
+	CreateChannel(ctx context.Context, ch Channel) error
+	GetChannel(ctx context.Context, id string) (*Channel, error)
+	GetChannelBySlug(ctx context.Context, slug string) (*Channel, error)
+	ListChannelsForUser(ctx context.Context, userID string) ([]Channel, error)
+	ListAllChannels(ctx context.Context) ([]Channel, error)
+	AddChannelMember(ctx context.Context, channelID, userID string, joinedAt int64) error
+	IsChannelMember(ctx context.Context, channelID, userID string) (bool, error)
+
+	// Wrapped E2EE Channel Epoch Keys
+	SaveWrappedEpochKeys(ctx context.Context, keys []WrappedEpochKey) error
+	GetWrappedEpochKeysForDevice(ctx context.Context, channelID, deviceID string) ([]WrappedEpochKey, error)
+
+	// Zero-Knowledge Encrypted Messages
+	AppendEncryptedMessage(ctx context.Context, msg EncryptedMessage) (*EncryptedMessage, error)
+	ListEncryptedMessages(ctx context.Context, channelID string, sinceSeq int64, limit int) ([]EncryptedMessage, error)
+	CountAllMessages(ctx context.Context) (int64, error)
+
+	// Engine Switcher (SQLite <-> PostgreSQL)
+	ExportSnapshot(ctx context.Context) (*Snapshot, error)
+	ImportSnapshot(ctx context.Context, snap *Snapshot) error
+}

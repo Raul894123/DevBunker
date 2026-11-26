@@ -1,0 +1,19 @@
+services:
+  devbunker:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: devbunker
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+      - "2222:2222"
+    volumes:
+      - devbunker_data:/var/lib/devbunker/data
+    environment:
+      - DEVBUNKER_SERVER_HTTP_PORT=8080
+      - DEVBUNKER_SERVER_AIR_GAPPED=true
+      - DEVBUNKER_DATABASE_DRIVER=sqlite
+
+volumes:
+  devbunker_data:

@@ -170,12 +170,12 @@ registration_mode = "invite_only"  # "open" | "invite_only" | "admin_only"
 
 ## 5. Phased Implementation Roadmap
 
-### Phase 1 - Core Messenger + Code Snippets + DB Abstraction (MVP v0.1)
-- [ ] Go single-binary server skeleton + `devbunker init` / `devbunker serve` CLI.
-- [ ] Pluggable `StorageDriver` (`SQLite` WAL + `PostgreSQL`) with automated schema migrations & `db switch` command.
-- [ ] User accounts, invite-only team onboarding, device `Ed25519` identity keys.
-- [ ] Real-time E2EE channels & direct messages with rich Markdown, syntax-highlighted code snippets, and diff blocks.
-- [ ] Embedded React + TypeScript dark-mode web workspace.
+### Phase 1 - Core Messenger + Code Snippets + DB Abstraction (MVP v0.1 - Complete)
+- [x] Go single-binary server + `devbunker init`, `devbunker serve`, and `devbunker db switch` CLI.
+- [x] Pluggable `StorageDriver` (`SQLite` WAL + `PostgreSQL`) with automated schema migrations & SHA-256 verified `db switch` command.
+- [x] User accounts (`Argon2id`), invite-only team onboarding, device public identity & ECDH exchange keys.
+- [x] Real-time client-side E2EE channels (`ECDH P-256 + HKDF-SHA256 + AES-256-GCM + ECDSA-SHA256`) with syntax/diff code snippet cards & raw ciphertext inspector.
+- [x] Embedded React + TypeScript dark-mode web workspace + encrypted key vault backup export.
 
 ### Phase 2 - Local Git Forge & "Push from Chat" Magic (v0.2)
 - [ ] Bare Git repository creation & management per team/channel.
