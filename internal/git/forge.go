@@ -23,10 +23,21 @@ import (
 var validSlugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-_]{1,38}$`)
 
 var (
-	ErrInvalidSlug = errors.New("invalid repository slug")
-	ErrInvalidPath = errors.New("invalid repository file path")
-	ErrRepoMissing = errors.New("bare repository not found on disk")
+	ErrInvalidSlug    = errors.New("invalid repository slug")
+	ErrInvalidPath    = errors.New("invalid repository file path")
+	ErrRepoMissing    = errors.New("bare repository not found on disk")
+	ErrMergeConflict  = errors.New("merge conflict")
+	ErrNothingToMerge = errors.New("source branch has no new commits to merge")
 )
+
+type BranchDiffResult struct {
+	SourceBranch string       `json:"source_branch"`
+	TargetBranch string       `json:"target_branch"`
+	AheadCount   int          `json:"ahead_count"`
+	Stat         string       `json:"stat"`
+	Patch        string       `json:"patch"`
+	Commits      []CommitInfo `json:"commits"`
+}
 
 type BranchInfo struct {
 	Name      string `json:"name"`
@@ -452,6 +463,184 @@ func (f *Forge) GetCommitDetail(ctx context.Context, slug, sha string) (*CommitI
 		Body:        strings.TrimSpace(parts[6]),
 		Patch:       patch,
 	}, nil
+}
+
+// DiffBranches computes commits ahead, diffstat, and unified patch from target...source in a bare repository.
+func (f *Forge) DiffBranches(ctx context.Context, slug, targetBranch, sourceBranch string) (*BranchDiffResult, error) {
+	repoPath, err := f.RepoPath(slug)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(repoPath); err != nil {
+		return nil, ErrRepoMissing
+	}
+
+	target := sanitizeRefName(targetBranch)
+	source := sanitizeRefName(sourceBranch)
+	if target == "" || source == "" {
+		return nil, errors.New("both target and source branches are required")
+	}
+
+	if _, err := runGit(ctx, repoPath, nil, nil, "rev-parse", "--verify", "refs/heads/"+target); err != nil {
+		return nil, fmt.Errorf("target branch %q not found: %w", target, err)
+	}
+	if _, err := runGit(ctx, repoPath, nil, nil, "rev-parse", "--verify", "refs/heads/"+source); err != nil {
+		return nil, fmt.Errorf("source branch %q not found: %w", source, err)
+	}
+
+	rangeTriple := "refs/heads/" + target + "...refs/heads/" + source
+	rangeDouble := "refs/heads/" + target + "..refs/heads/" + source
+
+	statOut, _ := runGit(ctx, repoPath, nil, nil, "diff", "--stat", rangeTriple)
+	patchOut, _ := runGit(ctx, repoPath, nil, nil, "diff", rangeTriple)
+	if len(patchOut) > 512*1024 {
+		patchOut = patchOut[:512*1024] + "\n... [diff truncated at 512 KB]"
+	}
+
+	logOut, err := runGit(ctx, repoPath, nil, nil, "log", "-n50", "--format=%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%s", rangeDouble)
+	commits := []CommitInfo{}
+	if err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(logOut), "\n") {
+			if line == "" {
+				continue
+			}
+			parts := strings.Split(line, "\x1f")
+			if len(parts) < 6 {
+				continue
+			}
+			ts, _ := strconv.ParseInt(parts[4], 10, 64)
+			commits = append(commits, CommitInfo{
+				SHA:         parts[0],
+				ShortSHA:    parts[1],
+				AuthorName:  parts[2],
+				AuthorEmail: parts[3],
+				Timestamp:   ts,
+				Subject:     parts[5],
+			})
+		}
+	}
+
+	return &BranchDiffResult{
+		SourceBranch: source,
+		TargetBranch: target,
+		AheadCount:   len(commits),
+		Stat:         strings.TrimSpace(statOut),
+		Patch:        strings.TrimSpace(patchOut),
+		Commits:      commits,
+	}, nil
+}
+
+// MergeBranches performs a pure bare-repo 3-way merge using git merge-tree --write-tree and creates a 2-parent merge commit.
+func (f *Forge) MergeBranches(ctx context.Context, slug, sourceBranch, targetBranch, message, authorName, authorEmail string) (*CommitInfo, error) {
+	repoPath, err := f.RepoPath(slug)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(repoPath); err != nil {
+		return nil, ErrRepoMissing
+	}
+
+	source := sanitizeRefName(sourceBranch)
+	target := sanitizeRefName(targetBranch)
+	if source == "" || target == "" || source == target {
+		return nil, errors.New("distinct source and target branches are required")
+	}
+	msg := strings.TrimSpace(message)
+	if msg == "" {
+		msg = fmt.Sprintf("Merge branch %s into %s", source, target)
+	}
+	if strings.TrimSpace(authorName) == "" {
+		authorName = "devbunker"
+	}
+	if strings.TrimSpace(authorEmail) == "" {
+		authorEmail = authorName + "@devbunker.local"
+	}
+
+	mu := f.repoLock(slug)
+	mu.Lock()
+	defer mu.Unlock()
+
+	targetOut, err := runGit(ctx, repoPath, nil, nil, "rev-parse", "--verify", "refs/heads/"+target)
+	if err != nil {
+		return nil, fmt.Errorf("target branch %q not found: %w", target, err)
+	}
+	sourceOut, err := runGit(ctx, repoPath, nil, nil, "rev-parse", "--verify", "refs/heads/"+source)
+	if err != nil {
+		return nil, fmt.Errorf("source branch %q not found: %w", source, err)
+	}
+	targetSHA := strings.TrimSpace(targetOut)
+	sourceSHA := strings.TrimSpace(sourceOut)
+
+	if targetSHA == sourceSHA {
+		return nil, ErrNothingToMerge
+	}
+	if _, err := runGit(ctx, repoPath, nil, nil, "merge-base", "--is-ancestor", sourceSHA, targetSHA); err == nil {
+		return nil, ErrNothingToMerge
+	}
+
+	mtCmd := exec.CommandContext(ctx, "git", "--git-dir="+repoPath, "merge-tree", "--write-tree", targetSHA, sourceSHA)
+	var mtStdout, mtStderr bytes.Buffer
+	mtCmd.Stdout = &mtStdout
+	mtCmd.Stderr = &mtStderr
+	if err := mtCmd.Run(); err != nil {
+		detailText := strings.TrimSpace(mtStdout.String())
+		if detailText == "" {
+			detailText = strings.TrimSpace(mtStderr.String())
+		}
+		if strings.Contains(detailText, "CONFLICT") {
+			return nil, fmt.Errorf("%w: %s", ErrMergeConflict, detailText)
+		}
+		return nil, fmt.Errorf("%w: %v (%s)", ErrMergeConflict, err, detailText)
+	}
+
+	lines := strings.Split(strings.TrimSpace(mtStdout.String()), "\n")
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) == "" {
+		return nil, errors.New("git merge-tree returned empty tree hash")
+	}
+	treeSHA := strings.TrimSpace(lines[0])
+
+	env := []string{
+		"GIT_AUTHOR_NAME=" + authorName,
+		"GIT_AUTHOR_EMAIL=" + authorEmail,
+		"GIT_COMMITTER_NAME=" + authorName,
+		"GIT_COMMITTER_EMAIL=" + authorEmail,
+	}
+
+	commitOut, err := runGit(ctx, repoPath, env, nil, "commit-tree", treeSHA, "-p", targetSHA, "-p", sourceSHA, "-m", msg)
+	if err != nil {
+		return nil, fmt.Errorf("git commit-tree: %w", err)
+	}
+	mergeSHA := strings.TrimSpace(commitOut)
+
+	if _, err := runGit(ctx, repoPath, nil, nil, "update-ref", "refs/heads/"+target, mergeSHA, targetSHA); err != nil {
+		return nil, fmt.Errorf("git update-ref: %w", err)
+	}
+
+	detail, err := f.GetCommitDetail(ctx, slug, mergeSHA)
+	if err != nil {
+		detail = &CommitInfo{
+			SHA:         mergeSHA,
+			ShortSHA:    shortHash(mergeSHA),
+			Branch:      target,
+			AuthorName:  authorName,
+			AuthorEmail: authorEmail,
+			Timestamp:   time.Now().Unix(),
+			Subject:     msg,
+		}
+	} else {
+		detail.Branch = target
+	}
+
+	if f.OnPush != nil {
+		f.OnPush(PushNotification{
+			RepoSlug:   strings.ToLower(slug),
+			Branch:     target,
+			PushedBy:   authorName,
+			Via:        "pr",
+			HeadCommit: detail,
+		})
+	}
+	return detail, nil
 }
 
 // ServeSmartHTTP implements standard Git Smart HTTP transport (git clone, fetch, pull, push).

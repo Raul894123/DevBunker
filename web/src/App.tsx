@@ -15,6 +15,8 @@ import {
   DecryptedPayload,
   GitSyncAttachment,
   MediaAttachment,
+  PullRequestAttachment,
+  ReplyReference,
   StoredDeviceIdentity,
   base64ToBytes,
   bytesToBase64,
@@ -26,8 +28,10 @@ import {
   exportEncryptedKeyBackup,
   generateFreshEpochKey,
   generateRandomBytes,
+  getAllCachedChannelKeys,
   getCachedChannelKey,
   getOrCreateDeviceIdentity,
+  importEncryptedKeyBackup,
   sha256Hex,
   unwrapEpochKeyFromDevice,
   wrapEpochKeyForDevice,
@@ -156,6 +160,46 @@ interface SSHKeyRecord {
   public_key: string;
   fingerprint: string;
   created_at: number;
+}
+
+interface PullRequestRecord {
+  id: string;
+  number: number;
+  repo_slug: string;
+  title: string;
+  description: string;
+  source_branch: string;
+  target_branch: string;
+  status: 'open' | 'merged' | 'closed';
+  author_user_id: string;
+  author_username?: string;
+  merge_sha?: string;
+  created_at: number;
+  updated_at: number;
+  merged_at?: number;
+}
+
+interface BranchDiffResult {
+  source_branch: string;
+  target_branch: string;
+  ahead_count: number;
+  stat: string;
+  patch: string;
+  commits: CommitInfo[];
+}
+
+interface PullRequestDetailResponse {
+  pull: PullRequestRecord;
+  diff?: BranchDiffResult;
+  merge_commit?: CommitInfo;
+}
+
+interface CommandItem {
+  id: string;
+  group: string;
+  title: string;
+  meta: string;
+  run: () => void;
 }
 
 const CODE_LANGUAGES = [
@@ -490,13 +534,21 @@ export default function App() {
   // Git Forge State
   const [repos, setRepos] = useState<RepoRecord[]>([]);
   const [activeRepoSlug, setActiveRepoSlug] = useState<string>('');
-  const [forgeSubView, setForgeSubView] = useState<'tree' | 'commits' | 'newfile'>('tree');
+  const [forgeSubView, setForgeSubView] = useState<'tree' | 'commits' | 'pulls' | 'newfile'>('tree');
   const [activeRef, setActiveRef] = useState<string>('main');
   const [treePath, setTreePath] = useState<string>('');
   const [treeEntries, setTreeEntries] = useState<TreeEntry[]>([]);
   const [viewingBlob, setViewingBlob] = useState<{ path: string; content: string } | null>(null);
   const [repoCommits, setRepoCommits] = useState<CommitInfo[]>([]);
   const [selectedCommit, setSelectedCommit] = useState<CommitInfo | null>(null);
+  const [repoPulls, setRepoPulls] = useState<PullRequestRecord[]>([]);
+  const [selectedPrDetail, setSelectedPrDetail] = useState<PullRequestDetailResponse | null>(null);
+  const [newPrOpen, setNewPrOpen] = useState(false);
+  const [newPrTitle, setNewPrTitle] = useState('');
+  const [newPrDesc, setNewPrDesc] = useState('');
+  const [newPrSource, setNewPrSource] = useState('');
+  const [newPrTarget, setNewPrTarget] = useState('main');
+  const [prBusy, setPrBusy] = useState(false);
   const [newRepoOpen, setNewRepoOpen] = useState(false);
   const [newRepoSlug, setNewRepoSlug] = useState('');
   const [newRepoDesc, setNewRepoDesc] = useState('');
@@ -509,6 +561,17 @@ export default function App() {
   const [newSshTitle, setNewSshTitle] = useState('');
   const [newSshPub, setNewSshPub] = useState('');
   const [backupPass, setBackupPass] = useState('');
+  const [vaultImportJson, setVaultImportJson] = useState('');
+  const [vaultImportName, setVaultImportName] = useState('');
+  const [vaultImportPass, setVaultImportPass] = useState('');
+  const [vaultImportBusy, setVaultImportBusy] = useState(false);
+  const [authVaultOpen, setAuthVaultOpen] = useState(false);
+  const [rotatingEpoch, setRotatingEpoch] = useState(false);
+  const [replyTarget, setReplyTarget] = useState<ReplyReference | null>(null);
+  const [highlightMsgId, setHighlightMsgId] = useState('');
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState('');
+  const [cmdSelectedIdx, setCmdSelectedIdx] = useState(0);
   const [sysNotice, setSysNotice] = useState(() => TRANSLATIONS[detectInitialLang()].statusReady);
 
   // Desktop Electron Host State
@@ -529,6 +592,10 @@ export default function App() {
   const msgEndRef = useRef<HTMLDivElement | null>(null);
   const activeChannelRef = useRef<string>('');
   activeChannelRef.current = activeChannelId;
+  const channelsRef = useRef<Channel[]>([]);
+  channelsRef.current = channels;
+  const vaultFileInputRef = useRef<HTMLInputElement | null>(null);
+  const cmdInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mediaUrlCacheRef = useRef<Map<string, string>>(new Map());
   const mediaInFlightRef = useRef<Map<string, Promise<string>>>(new Map());
@@ -679,31 +746,37 @@ export default function App() {
     }
   }, [token, apiFetch]);
 
-  const ensureChannelEpochKey = useCallback(
-    async (ch: Channel, devs: DeviceRecord[]): Promise<Uint8Array | null> => {
-      if (!identity) return null;
+  const ensureChannelEpochKeys = useCallback(
+    async (ch: Channel, devs: DeviceRecord[]): Promise<Map<number, Uint8Array>> => {
+      const keyMap = getAllCachedChannelKeys(ch.id);
+      if (!identity) return keyMap;
 
-      let rawKey = getCachedChannelKey(ch.id, ch.current_epoch);
-      if (!rawKey) {
+      if (!keyMap.has(ch.current_epoch) || keyMap.size === 0) {
         const wrappedRes = await apiFetch<{ wrapped_keys: WrappedEpochKeyRecord[] }>(
           `/api/v1/channels/${ch.id}/epoch-keys`
         );
-        const match = wrappedRes.wrapped_keys?.find((k) => k.epoch === ch.current_epoch);
-        if (match) {
-          rawKey = await unwrapEpochKeyFromDevice(
-            match.wrapped_key_b64,
-            identity,
-            match.sender_exchange_pub_key,
-            ch.id,
-            ch.current_epoch
-          );
-          cacheChannelKey(ch.id, ch.current_epoch, rawKey);
+        for (const rec of wrappedRes.wrapped_keys || []) {
+          if (keyMap.has(rec.epoch)) continue;
+          try {
+            const raw = await unwrapEpochKeyFromDevice(
+              rec.wrapped_key_b64,
+              identity,
+              rec.sender_exchange_pub_key,
+              ch.id,
+              rec.epoch
+            );
+            cacheChannelKey(ch.id, rec.epoch, raw);
+            keyMap.set(rec.epoch, raw);
+          } catch {
+            // Skip keys wrapped for another device identity
+          }
         }
       }
 
-      if (!rawKey && devs.length > 0) {
-        rawKey = generateFreshEpochKey();
+      if (!keyMap.has(ch.current_epoch) && devs.length > 0) {
+        const rawKey = generateFreshEpochKey();
         cacheChannelKey(ch.id, ch.current_epoch, rawKey);
+        keyMap.set(ch.current_epoch, rawKey);
 
         const wrappedBatch: WrappedEpochKeyRecord[] = [];
         for (const d of devs) {
@@ -729,7 +802,7 @@ export default function App() {
         });
       }
 
-      return rawKey;
+      return keyMap;
     },
     [identity, apiFetch]
   );
@@ -738,19 +811,20 @@ export default function App() {
     async (
       wires: WireEncryptedMessage[],
       devs: DeviceRecord[],
-      epochKey: Uint8Array | null
+      epochKeys: Map<number, Uint8Array>
     ): Promise<ViewMessage[]> => {
-      if (!epochKey) {
-        return wires.map((wire) => ({
-          wire,
-          signatureVerified: false,
-          decryptError: t.awaitingEpochKey,
-        }));
-      }
-
       const devById = new Map(devs.map((d) => [d.id, d]));
       const out: ViewMessage[] = [];
       for (const wire of wires) {
+        const epochKey = epochKeys.get(wire.epoch) || getCachedChannelKey(wire.channel_id, wire.epoch);
+        if (!epochKey) {
+          out.push({
+            wire,
+            signatureVerified: false,
+            decryptError: t.awaitingEpochKey,
+          });
+          continue;
+        }
         try {
           const senderDev = devById.get(wire.sender_device_id);
           const res = await decryptAndVerifyMessage(
@@ -821,13 +895,13 @@ export default function App() {
     const devs = devRes.devices || [];
     setChannelDevices(devs);
 
-    const epochKey = await ensureChannelEpochKey(activeChannel, devs);
+    const epochKeys = await ensureChannelEpochKeys(activeChannel, devs);
     const msgRes = await apiFetch<{ messages: WireEncryptedMessage[] }>(
       `/api/v1/channels/${activeChannel.id}/messages`
     );
-    const decrypted = await decryptWireMessages(msgRes.messages || [], devs, epochKey);
+    const decrypted = await decryptWireMessages(msgRes.messages || [], devs, epochKeys);
     setMessages(decrypted);
-  }, [activeChannel, currentUser, identity, apiFetch, ensureChannelEpochKey, decryptWireMessages]);
+  }, [activeChannel, currentUser, identity, apiFetch, ensureChannelEpochKeys, decryptWireMessages]);
 
   useEffect(() => {
     loadActiveChannelHistory().catch(() => {});
@@ -837,20 +911,22 @@ export default function App() {
     msgEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length]);
 
-  // Load Git Forge repository tree & commits when viewing a repo
+  // Load Git Forge repository tree, commits & pull requests when viewing a repo
   const loadRepoInspector = useCallback(
     async (slug: string, ref: string, pathStr: string) => {
       if (!slug || !currentUser) return;
-      const [treeRes, commitsRes] = await Promise.all([
+      const [treeRes, commitsRes, pullsRes] = await Promise.all([
         apiFetch<{ entries: TreeEntry[] }>(
           `/api/v1/repos/${slug}/tree?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(pathStr)}`
         ),
         apiFetch<{ commits: CommitInfo[] }>(
           `/api/v1/repos/${slug}/commits?ref=${encodeURIComponent(ref)}`
         ),
+        apiFetch<{ pulls: PullRequestRecord[] }>(`/api/v1/repos/${slug}/pulls`),
       ]);
       setTreeEntries(treeRes.entries || []);
       setRepoCommits(commitsRes.commits || []);
+      setRepoPulls(pullsRes.pulls || []);
     },
     [currentUser, apiFetch]
   );
@@ -887,6 +963,19 @@ export default function App() {
           return;
         }
 
+        if (frame.type === 'member.revoked') {
+          const p = frame.payload as { user_id: string };
+          if (p.user_id === currentUser.id) {
+            localStorage.removeItem(TOKEN_STORAGE_KEY);
+            setToken('');
+            setCurrentUser(null);
+            setMessages([]);
+            return;
+          }
+          refreshWorkspace().catch(() => {});
+          return;
+        }
+
         if (frame.type === 'repo.created' || frame.type === 'repo.pushed') {
           refreshWorkspace().catch(() => {});
           if (frame.type === 'repo.pushed') {
@@ -899,16 +988,26 @@ export default function App() {
           return;
         }
 
+        if (frame.type === 'pr.updated') {
+          const p = frame.payload as { repo_slug: string; pull: PullRequestRecord };
+          if (p.repo_slug === activeRepoSlug) {
+            loadRepoInspector(p.repo_slug, activeRef, treePath).catch(() => {});
+          }
+          return;
+        }
+
         if (frame.type === 'member.joined') {
           const info = frame.payload as { channel_id: string; device: DeviceRecord };
-          const rawKey = getCachedChannelKey(info.channel_id, 1);
+          const chObj = channelsRef.current.find((c) => c.id === info.channel_id);
+          const targetEpoch = chObj?.current_epoch || 1;
+          const rawKey = getCachedChannelKey(info.channel_id, targetEpoch);
           if (rawKey && info.device?.exchange_pub_key) {
             const wrapped = await wrapEpochKeyForDevice(
               rawKey,
               identity,
               info.device.exchange_pub_key,
               info.channel_id,
-              1
+              targetEpoch
             );
             await apiFetch(`/api/v1/channels/${info.channel_id}/epoch-keys`, {
               method: 'POST',
@@ -916,7 +1015,7 @@ export default function App() {
                 wrapped_keys: [
                   {
                     channel_id: info.channel_id,
-                    epoch: 1,
+                    epoch: targetEpoch,
                     recipient_device_id: info.device.id,
                     sender_device_id: identity.deviceId,
                     sender_exchange_pub_key: identity.exchangePublicSpkiB64,
@@ -933,6 +1032,14 @@ export default function App() {
           return;
         }
 
+        if (frame.type === 'epoch.rotated') {
+          await refreshWorkspace().catch(() => {});
+          if (frame.channel_id === activeChannelRef.current) {
+            await loadActiveChannelHistory().catch(() => {});
+          }
+          return;
+        }
+
         if (frame.type === 'epoch.key' && frame.channel_id === activeChannelRef.current) {
           loadActiveChannelHistory().catch(() => {});
           return;
@@ -940,12 +1047,34 @@ export default function App() {
 
         if (frame.type === 'message.new' && frame.channel_id === activeChannelRef.current) {
           const wire = frame.payload as WireEncryptedMessage;
-          const epochKey = getCachedChannelKey(wire.channel_id, wire.epoch);
+          let epochKey = getCachedChannelKey(wire.channel_id, wire.epoch);
+          if (!epochKey) {
+            const wrappedRes = await apiFetch<{ wrapped_keys: WrappedEpochKeyRecord[] }>(
+              `/api/v1/channels/${wire.channel_id}/epoch-keys`
+            );
+            for (const rec of wrappedRes.wrapped_keys || []) {
+              try {
+                const raw = await unwrapEpochKeyFromDevice(
+                  rec.wrapped_key_b64,
+                  identity,
+                  rec.sender_exchange_pub_key,
+                  wire.channel_id,
+                  rec.epoch
+                );
+                cacheChannelKey(wire.channel_id, rec.epoch, raw);
+                if (rec.epoch === wire.epoch) epochKey = raw;
+              } catch {
+                // Ignore
+              }
+            }
+          }
+          const keyMap = new Map<number, Uint8Array>();
+          if (epochKey) keyMap.set(wire.epoch, epochKey);
           const devRes = await apiFetch<{ devices: DeviceRecord[] }>(
             `/api/v1/channels/${wire.channel_id}/devices`
           );
           const devs = devRes.devices || [];
-          const [dec] = await decryptWireMessages([wire], devs, epochKey);
+          const [dec] = await decryptWireMessages([wire], devs, keyMap);
           setMessages((prev) => (prev.some((m) => m.wire.id === wire.id) ? prev : [...prev, dec]));
         }
       } catch {
@@ -1010,7 +1139,11 @@ export default function App() {
     if (!identity) return;
     let epochKey = getCachedChannelKey(ch.id, ch.current_epoch);
     if (!epochKey) {
-      epochKey = await ensureChannelEpochKey(ch, channelDevices);
+      const devRes = await apiFetch<{ devices: DeviceRecord[] }>(
+        `/api/v1/channels/${ch.id}/devices`
+      );
+      const keyMap = await ensureChannelEpochKeys(ch, devRes.devices || channelDevices);
+      epochKey = keyMap.get(ch.current_epoch) || null;
     }
     if (!epochKey) {
       throw new Error(t.channelE2eeUnavailable);
@@ -1029,7 +1162,7 @@ export default function App() {
         cipher_suite: CIPHER_SUITE_ID,
         ciphertext_envelope: ciphertextEnvelope,
         signature_b64: signatureB64,
-        has_code_snippet: Boolean(payload.code || payload.gitSync),
+        has_code_snippet: Boolean(payload.code || payload.gitSync || payload.prEvent),
       }),
     });
   }
@@ -1054,10 +1187,12 @@ export default function App() {
         v: 1,
         text: draftText.trim(),
         code: codeObj,
+        replyTo: replyTarget || undefined,
         sentAt: Date.now(),
       });
 
       setDraftText('');
+      setReplyTarget(null);
       if (codeObj) {
         setCodeContent('');
         setAttachCodeOpen(false);
@@ -1216,9 +1351,11 @@ export default function App() {
         v: 1,
         text: draftText.trim(),
         media: mediaMeta,
+        replyTo: replyTarget || undefined,
         sentAt: Date.now(),
       });
       setDraftText('');
+      setReplyTarget(null);
       setSysNotice(t.statusMediaDispatched(opts.kind));
     } catch (err) {
       setSysNotice(err instanceof Error ? err.message : t.statusMediaFailed);
@@ -1620,6 +1757,425 @@ export default function App() {
     setSysNotice(t.statusVaultExported);
   }
 
+  function handleVaultFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setVaultImportName(file.name);
+    void file.text().then((txt) => setVaultImportJson(txt));
+  }
+
+  async function handleImportBackup(e?: FormEvent) {
+    if (e) e.preventDefault();
+    if (!vaultImportJson.trim()) {
+      setSysNotice(t.statusVaultImportErr);
+      return;
+    }
+    if (vaultImportPass.length < 8) {
+      setSysNotice(t.statusPassphraseShort);
+      return;
+    }
+    setVaultImportBusy(true);
+    try {
+      const scope = currentUser?.username || username.trim() || 'default';
+      const res = await importEncryptedKeyBackup(vaultImportJson, vaultImportPass, scope);
+      setIdentity(res.identity);
+      setVaultImportJson('');
+      setVaultImportName('');
+      setVaultImportPass('');
+      setAuthVaultOpen(false);
+      setSysNotice(t.statusVaultImported(res.importedChannelKeys));
+      if (currentUser && activeChannel) {
+        await loadActiveChannelHistory();
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t.statusVaultImportErr;
+      setSysNotice(msg);
+      if (!currentUser) setAuthError(msg);
+    } finally {
+      setVaultImportBusy(false);
+    }
+  }
+
+  const rotateChannelEpoch = useCallback(
+    async (ch: Channel): Promise<number> => {
+      if (!identity) throw new Error(t.channelE2eeUnavailable);
+      const nextEpoch = ch.current_epoch + 1;
+      const devRes = await apiFetch<{ devices: DeviceRecord[] }>(
+        `/api/v1/channels/${ch.id}/devices`
+      );
+      const devs = devRes.devices || [];
+      const freshKey = generateFreshEpochKey();
+      const wrappedBatch: WrappedEpochKeyRecord[] = [];
+      for (const d of devs) {
+        const wrappedB64 = await wrapEpochKeyForDevice(
+          freshKey,
+          identity,
+          d.exchange_pub_key,
+          ch.id,
+          nextEpoch
+        );
+        wrappedBatch.push({
+          channel_id: ch.id,
+          epoch: nextEpoch,
+          recipient_device_id: d.id,
+          sender_device_id: identity.deviceId,
+          sender_exchange_pub_key: identity.exchangePublicSpkiB64,
+          wrapped_key_b64: wrappedB64,
+        });
+      }
+      await apiFetch(`/api/v1/channels/${ch.id}/rotate-epoch`, {
+        method: 'POST',
+        body: JSON.stringify({
+          epoch: nextEpoch,
+          wrapped_keys: wrappedBatch,
+        }),
+      });
+      cacheChannelKey(ch.id, nextEpoch, freshKey);
+      setChannels((prev) =>
+        prev.map((item) => (item.id === ch.id ? { ...item, current_epoch: nextEpoch } : item))
+      );
+      setSysNotice(t.statusEpochRotated(nextEpoch, devs.length));
+      return nextEpoch;
+    },
+    [identity, apiFetch, t]
+  );
+
+  async function handleRotateActiveChannel() {
+    if (!activeChannel || rotatingEpoch) return;
+    setRotatingEpoch(true);
+    try {
+      await rotateChannelEpoch(activeChannel);
+      await loadActiveChannelHistory();
+    } catch (err) {
+      setSysNotice(err instanceof Error ? err.message : t.statusEpochRotateErr);
+    } finally {
+      setRotatingEpoch(false);
+    }
+  }
+
+  async function handleRevokeUser(target: User) {
+    if (!window.confirm(t.confirmRevokeMember(target.username))) return;
+    try {
+      await apiFetch(`/api/v1/users/${target.id}/revoke`, { method: 'POST' });
+      for (const ch of channels) {
+        try {
+          await rotateChannelEpoch(ch);
+        } catch {
+          // Continue rotating remaining channels
+        }
+      }
+      await refreshWorkspace();
+      await loadActiveChannelHistory();
+      setSysNotice(t.statusMemberRevoked(target.username));
+    } catch (err) {
+      setSysNotice(err instanceof Error ? err.message : t.statusEpochRotateErr);
+    }
+  }
+
+  async function loadPullRequestDetail(repoSlug: string, prId: string) {
+    try {
+      const detail = await apiFetch<PullRequestDetailResponse>(
+        `/api/v1/repos/${repoSlug}/pulls/${prId}`
+      );
+      setSelectedPrDetail(detail);
+    } catch (err) {
+      setSysNotice(err instanceof Error ? err.message : t.statusCommitFetchFailed);
+    }
+  }
+
+  async function inspectPrInForge(repoSlug: string, prId: string) {
+    setActiveRepoSlug(repoSlug);
+    setForgeSubView('pulls');
+    setActiveTab('forge');
+    await loadPullRequestDetail(repoSlug, prId);
+  }
+
+  async function handleCreatePullRequest(e: FormEvent) {
+    e.preventDefault();
+    if (!activeRepo || prBusy || !newPrTitle.trim() || !newPrSource || !newPrTarget) return;
+    setPrBusy(true);
+    try {
+      const res = await apiFetch<PullRequestDetailResponse>(
+        `/api/v1/repos/${activeRepo.slug}/pulls`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            title: newPrTitle.trim(),
+            description: newPrDesc.trim(),
+            source_branch: newPrSource,
+            target_branch: newPrTarget,
+          }),
+        }
+      );
+      setSelectedPrDetail(res);
+      setNewPrOpen(false);
+      setNewPrTitle('');
+      setNewPrDesc('');
+      setSysNotice(t.statusPrCreated(res.pull.number));
+      await loadRepoInspector(activeRepo.slug, activeRef, treePath);
+
+      const linkedCh = channels.find(
+        (c) => c.id === activeRepo.linked_channel_id || c.slug === activeRepo.slug
+      );
+      if (linkedCh && identity) {
+        const prMeta: PullRequestAttachment = {
+          repoSlug: activeRepo.slug,
+          prId: res.pull.id,
+          prNumber: res.pull.number,
+          title: res.pull.title,
+          sourceBranch: res.pull.source_branch,
+          targetBranch: res.pull.target_branch,
+          status: res.pull.status,
+        };
+        await broadcastEncryptedPayload(linkedCh, {
+          v: 1,
+          text: '',
+          prEvent: prMeta,
+          sentAt: Date.now(),
+        }).catch(() => {});
+      }
+    } catch (err) {
+      setSysNotice(err instanceof Error ? err.message : t.statusCommitFailed);
+    } finally {
+      setPrBusy(false);
+    }
+  }
+
+  async function handleMergePullRequest(pr: PullRequestRecord) {
+    if (!activeRepo || prBusy) return;
+    setPrBusy(true);
+    try {
+      const res = await apiFetch<{ pull: PullRequestRecord; commit: CommitInfo }>(
+        `/api/v1/repos/${activeRepo.slug}/pulls/${pr.id}/merge`,
+        { method: 'POST', body: '{}' }
+      );
+      setSysNotice(t.statusPrMerged(res.pull.number, res.commit.short_sha));
+      await refreshWorkspace();
+      await loadRepoInspector(activeRepo.slug, activeRef, treePath);
+      await loadPullRequestDetail(activeRepo.slug, pr.id);
+
+      const linkedCh = channels.find(
+        (c) => c.id === activeRepo.linked_channel_id || c.slug === activeRepo.slug
+      );
+      if (linkedCh && identity) {
+        await broadcastEncryptedPayload(linkedCh, {
+          v: 1,
+          text: '',
+          prEvent: {
+            repoSlug: activeRepo.slug,
+            prId: res.pull.id,
+            prNumber: res.pull.number,
+            title: res.pull.title,
+            sourceBranch: res.pull.source_branch,
+            targetBranch: res.pull.target_branch,
+            status: 'merged',
+            mergeShortSha: res.commit.short_sha,
+          },
+          sentAt: Date.now(),
+        }).catch(() => {});
+      }
+    } catch (err) {
+      setSysNotice(err instanceof Error ? err.message : t.statusCommitFailed);
+    } finally {
+      setPrBusy(false);
+    }
+  }
+
+  async function handleClosePullRequest(pr: PullRequestRecord) {
+    if (!activeRepo || prBusy) return;
+    setPrBusy(true);
+    try {
+      const res = await apiFetch<{ pull: PullRequestRecord }>(
+        `/api/v1/repos/${activeRepo.slug}/pulls/${pr.id}/close`,
+        { method: 'POST', body: '{}' }
+      );
+      setSysNotice(t.statusPrClosed(res.pull.number));
+      await loadRepoInspector(activeRepo.slug, activeRef, treePath);
+      await loadPullRequestDetail(activeRepo.slug, pr.id);
+    } catch (err) {
+      setSysNotice(err instanceof Error ? err.message : t.statusCommitFailed);
+    } finally {
+      setPrBusy(false);
+    }
+  }
+
+  function jumpToMessage(msgId: string) {
+    setActiveTab('messenger');
+    setHighlightMsgId(msgId);
+    window.setTimeout(() => {
+      document.getElementById(`msg-${msgId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 40);
+    window.setTimeout(() => {
+      setHighlightMsgId((prev) => (prev === msgId ? '' : prev));
+    }, 2200);
+  }
+
+  useEffect(() => {
+    if (!currentUser) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+        setCmdQuery('');
+        setCmdSelectedIdx(0);
+      } else if (e.key === 'Escape') {
+        setCmdOpen(false);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (cmdOpen) {
+      window.setTimeout(() => cmdInputRef.current?.focus(), 20);
+    }
+  }, [cmdOpen]);
+
+  const commandItems = useMemo<CommandItem[]>(() => {
+    const q = cmdQuery.trim().toLowerCase();
+    const list: CommandItem[] = [];
+
+    if (q.length > 0) {
+      for (const m of messages) {
+        if (!m.decrypted) continue;
+        const haystack = [
+          m.decrypted.text,
+          m.decrypted.code?.filename || '',
+          m.decrypted.code?.content || '',
+          m.wire.sender_username,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (haystack.includes(q)) {
+          const preview = (
+            m.decrypted.text ||
+            m.decrypted.code?.filename ||
+            m.decrypted.media?.filename ||
+            '...'
+          ).slice(0, 72);
+          list.push({
+            id: `msg-${m.wire.id}`,
+            group: t.cmdGroupMessages,
+            title: `@${m.wire.sender_username}: ${preview}`,
+            meta: `SEQ:${m.wire.seq_id}`,
+            run: () => {
+              setCmdOpen(false);
+              jumpToMessage(m.wire.id);
+            },
+          });
+        }
+      }
+    }
+
+    for (const ch of channels) {
+      const label = `${ch.kind === 'repo' ? 'git/' : '#'}${ch.slug}`;
+      if (!q || label.toLowerCase().includes(q) || ch.topic.toLowerCase().includes(q)) {
+        list.push({
+          id: `ch-${ch.id}`,
+          group: t.cmdGroupChannels,
+          title: label,
+          meta: `E${ch.current_epoch}`,
+          run: () => {
+            setCmdOpen(false);
+            setActiveChannelId(ch.id);
+            setActiveTab('messenger');
+          },
+        });
+      }
+    }
+
+    for (const r of repos) {
+      const label = `${r.slug}.git`;
+      if (!q || label.toLowerCase().includes(q) || r.description.toLowerCase().includes(q)) {
+        list.push({
+          id: `repo-${r.id}`,
+          group: t.cmdGroupRepos,
+          title: label,
+          meta: r.head_commit?.short_sha || t.initTag,
+          run: () => {
+            setCmdOpen(false);
+            setActiveRepoSlug(r.slug);
+            setActiveRef(r.default_branch || 'main');
+            setActiveTab('forge');
+          },
+        });
+      }
+    }
+
+    const actions: CommandItem[] = [
+      ...(activeChannel
+        ? [
+            {
+              id: 'act-rotate',
+              group: t.cmdGroupActions,
+              title: t.cmdActionRotateKey,
+              meta: `E${activeChannel.current_epoch} -> E${activeChannel.current_epoch + 1}`,
+              run: () => {
+                setCmdOpen(false);
+                void handleRotateActiveChannel();
+              },
+            },
+          ]
+        : []),
+      {
+        id: 'act-new-repo',
+        group: t.cmdGroupActions,
+        title: t.cmdActionNewRepo,
+        meta: 'GIT FORGE',
+        run: () => {
+          setCmdOpen(false);
+          setNewRepoOpen(true);
+          setActiveTab('forge');
+        },
+      },
+      {
+        id: 'act-new-ch',
+        group: t.cmdGroupActions,
+        title: t.cmdActionNewChannel,
+        meta: 'MESSENGER',
+        run: () => {
+          setCmdOpen(false);
+          setNewChannelOpen(true);
+          setActiveTab('messenger');
+        },
+      },
+      {
+        id: 'act-vault',
+        group: t.cmdGroupActions,
+        title: t.cmdActionAccessVault,
+        meta: 'SSH / VAULT',
+        run: () => {
+          setCmdOpen(false);
+          setActiveTab('access');
+        },
+      },
+      ...(desktop
+        ? [
+            {
+              id: 'act-desktop',
+              group: t.cmdGroupActions,
+              title: t.cmdActionDesktopNode,
+              meta: 'DESKTOP',
+              run: () => {
+                setCmdOpen(false);
+                setDesktopModalOpen(true);
+              },
+            },
+          ]
+        : []),
+    ];
+
+    for (const act of actions) {
+      if (!q || act.title.toLowerCase().includes(q) || act.meta.toLowerCase().includes(q)) {
+        list.push(act);
+      }
+    }
+
+    return list.slice(0, 24);
+  }, [cmdQuery, messages, channels, repos, activeChannel, desktop, t]);
+
   function handleLogout() {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
     setToken('');
@@ -1710,6 +2266,76 @@ export default function App() {
           </button>
         </div>
       </>
+    );
+  }
+
+  function renderCommandPalette() {
+    if (!cmdOpen) return null;
+    let lastGroup = '';
+    return (
+      <div className="cmd-palette-backdrop" onClick={() => setCmdOpen(false)}>
+        <div className="cmd-palette" onClick={(e) => e.stopPropagation()}>
+          <div className="cmd-head">
+            <input
+              ref={cmdInputRef}
+              className="input mono"
+              placeholder={t.cmdPalettePlaceholder}
+              value={cmdQuery}
+              onChange={(e) => {
+                setCmdQuery(e.target.value);
+                setCmdSelectedIdx(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setCmdSelectedIdx((i) => Math.min(Math.max(0, commandItems.length - 1), i + 1));
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setCmdSelectedIdx((i) => Math.max(0, i - 1));
+                } else if (e.key === 'Enter' && commandItems[cmdSelectedIdx]) {
+                  e.preventDefault();
+                  commandItems[cmdSelectedIdx].run();
+                } else if (e.key === 'Escape') {
+                  setCmdOpen(false);
+                }
+              }}
+            />
+            <span className="tag tag-ok">{t.cmdZeroKnowledgeBadge}</span>
+          </div>
+          <div className="cmd-list">
+            {commandItems.length === 0 ? (
+              <div style={{ padding: 18, fontFamily: 'var(--font-mono)', fontSize: 12, color: '#62626d' }}>
+                {t.cmdNoMatches}
+              </div>
+            ) : (
+              commandItems.map((item, idx) => {
+                const showGroup = item.group !== lastGroup;
+                lastGroup = item.group;
+                return (
+                  <div key={item.id}>
+                    {showGroup && <div className="cmd-group-head">{item.group}</div>}
+                    <button
+                      type="button"
+                      className={`cmd-item ${idx === cmdSelectedIdx ? 'active' : ''}`}
+                      onMouseEnter={() => setCmdSelectedIdx(idx)}
+                      onClick={() => item.run()}
+                    >
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.title}
+                      </span>
+                      <span style={{ color: '#62626d', fontSize: 10.5, flexShrink: 0 }}>{item.meta}</span>
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+          <div className="cmd-foot">
+            <span>{t.cmdZeroKnowledgeBadge}</span>
+            <span>{t.cmdShortcutHint}</span>
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -1929,7 +2555,7 @@ export default function App() {
         )}
         <div className="auth-frame">
           <div className="auth-frame-top">
-            <span>DEVBUNKER // NODE v{nodeStatus?.version || '0.6.1'}</span>
+            <span>DEVBUNKER // NODE v{nodeStatus?.version || '0.7.0'}</span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <span style={{ color: '#4ade80' }}>
                 {t.airGap}: {nodeStatus?.air_gapped ? t.onWord : t.offWord}
@@ -2041,6 +2667,57 @@ export default function App() {
                 <div className="mono-box">{identity.fingerprint}</div>
               </div>
             )}
+
+            <div style={{ marginTop: 14 }}>
+              <button
+                type="button"
+                className="btn"
+                style={{ width: '100%', fontSize: 10.5 }}
+                onClick={() => setAuthVaultOpen((v) => !v)}
+              >
+                {t.authRestoreVaultToggle}
+              </button>
+              {authVaultOpen && (
+                <div style={{ marginTop: 10, padding: 10, border: '1px solid var(--line)', background: 'var(--bg-0)' }}>
+                  <input
+                    ref={vaultFileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    style={{ display: 'none' }}
+                    onChange={handleVaultFileSelected}
+                  />
+                  <div style={{ fontSize: 11, color: '#9e9ea9', marginBottom: 8 }}>
+                    {t.vaultImportDesc}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => vaultFileInputRef.current?.click()}
+                    >
+                      {vaultImportName ? t.vaultFileSelected(vaultImportName) : t.chooseVaultFileBtn}
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input
+                      type="password"
+                      className="input mono"
+                      placeholder={t.vaultPassPlaceholder}
+                      value={vaultImportPass}
+                      onChange={(e) => setVaultImportPass(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-tactical"
+                      disabled={vaultImportBusy || !vaultImportJson}
+                      onClick={() => void handleImportBackup()}
+                    >
+                      {t.importVaultBtn}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
         {renderDesktopModal()}
@@ -2084,6 +2761,18 @@ export default function App() {
         </div>
 
         <div className="topbar-right">
+          <button
+            type="button"
+            className="btn"
+            style={{ padding: '3px 7px', fontSize: 10.5 }}
+            onClick={() => {
+              setCmdOpen(true);
+              setCmdQuery('');
+              setCmdSelectedIdx(0);
+            }}
+          >
+            {t.cmdPaletteBtn}
+          </button>
           <span className="tag tag-ok">E2EE // AES-256-GCM</span>
           <span>DB:{(nodeStatus?.database_driver || 'sqlite').toUpperCase()}</span>
           <span>SSH::{nodeStatus?.git_ssh_port || 2222}</span>
@@ -2217,15 +2906,35 @@ export default function App() {
                   {t.tokenPrefix}: {latestInvite}
                 </div>
               )}
-              {users.map((u) => (
-                <div key={u.id} className="member-item">
-                  <span>
-                    <span className={`status-led ${onlineUserIds.includes(u.id) ? 'on' : ''}`} />
-                    @{u.username}
-                  </span>
-                  <span style={{ color: '#62626d', fontSize: 10 }}>{u.role.toUpperCase()}</span>
-                </div>
-              ))}
+              {users.map((u) => {
+                const isRevoked = u.role === 'revoked';
+                return (
+                  <div key={u.id} className="member-item" style={isRevoked ? { opacity: 0.45 } : undefined}>
+                    <span>
+                      <span className={`status-led ${!isRevoked && onlineUserIds.includes(u.id) ? 'on' : ''}`} />
+                      @{u.username}
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <span style={{ color: isRevoked ? '#f87171' : '#62626d', fontSize: 10 }}>
+                        {isRevoked ? t.revokedTag : u.role.toUpperCase()}
+                      </span>
+                      {currentUser.role === 'owner' &&
+                        u.id !== currentUser.id &&
+                        u.role !== 'owner' &&
+                        !isRevoked && (
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            style={{ padding: '1px 5px', fontSize: 9.5 }}
+                            onClick={() => void handleRevokeUser(u)}
+                          >
+                            {t.revokeMemberBtn}
+                          </button>
+                        )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </aside>
 
@@ -2252,6 +2961,17 @@ export default function App() {
                   </button>
                 )}
                 <span className="tag">{t.epochBadge(activeChannel?.current_epoch || 1)}</span>
+                {activeChannel && (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '2px 8px', fontSize: 10.5 }}
+                    disabled={rotatingEpoch}
+                    onClick={() => void handleRotateActiveChannel()}
+                  >
+                    {rotatingEpoch ? t.rotatingKeyBtn : t.rotateKeyBtn}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -2267,6 +2987,8 @@ export default function App() {
                 const showRaw = Boolean(expandedCipherIds[msgId]);
                 const code = item.decrypted?.code;
                 const sync = item.decrypted?.gitSync;
+                const prEv = item.decrypted?.prEvent;
+                const replyTo = item.decrypted?.replyTo;
                 const isDiff =
                   Boolean(code) &&
                   (code!.language === 'diff' ||
@@ -2280,7 +3002,11 @@ export default function App() {
                 });
 
                 return (
-                  <div key={msgId} className="log-entry">
+                  <div
+                    key={msgId}
+                    id={`msg-${msgId}`}
+                    className={`log-entry ${highlightMsgId === msgId ? 'msg-highlight' : ''}`}
+                  >
                     <div className="log-head">
                       <div className="log-sender">
                         <span className="log-time">{timeStr}</span>
@@ -2293,6 +3019,29 @@ export default function App() {
                         <span style={{ color: '#62626d', fontSize: 10.5 }}>
                           SEQ:{item.wire.seq_id}
                         </span>
+                        {item.decrypted && (
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ padding: '1px 6px', fontSize: 10 }}
+                            onClick={() =>
+                              setReplyTarget({
+                                msgId,
+                                seqId: item.wire.seq_id,
+                                senderUsername: item.wire.sender_username,
+                                excerpt: (
+                                  item.decrypted?.text ||
+                                  item.decrypted?.code?.filename ||
+                                  item.decrypted?.media?.filename ||
+                                  item.decrypted?.gitSync?.subject ||
+                                  'message'
+                                ).slice(0, 80),
+                              })
+                            }
+                          >
+                            {t.replyBtn}
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn"
@@ -2312,6 +3061,20 @@ export default function App() {
                       </div>
                     ) : (
                       <>
+                        {replyTo && (
+                          <div
+                            className="reply-quote"
+                            onClick={() => jumpToMessage(replyTo.msgId)}
+                          >
+                            <span style={{ color: '#4ade80', fontWeight: 700 }}>
+                              @{replyTo.senderUsername} (SEQ:{replyTo.seqId})
+                            </span>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {replyTo.excerpt}
+                            </span>
+                          </div>
+                        )}
+
                         {item.decrypted?.text && (
                           <div className="log-body">{item.decrypted.text}</div>
                         )}
@@ -2463,6 +3226,28 @@ export default function App() {
                             </button>
                           </div>
                         )}
+
+                        {prEv && (
+                          <div className="pr-banner">
+                            <div>
+                              <span style={{ color: '#4ade80', fontWeight: 700 }}>
+                                [GIT // PR #{prEv.prNumber}]
+                              </span>{' '}
+                              <span>
+                                {prEv.repoSlug}.git ({prEv.sourceBranch} -&gt; {prEv.targetBranch}) -{' '}
+                                <strong>{prEv.title}</strong> [{t.prStatusLabel(prEv.status)}
+                                {prEv.mergeShortSha ? ` @ ${prEv.mergeShortSha}` : ''}]
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn"
+                              onClick={() => void inspectPrInForge(prEv.repoSlug, prEv.prId)}
+                            >
+                              {t.inspectPrBtn}
+                            </button>
+                          </div>
+                        )}
                       </>
                     )}
 
@@ -2490,6 +3275,22 @@ export default function App() {
               />
 
               {uploadStatus && <div className="upload-bar">[E2EE] {uploadStatus}</div>}
+
+              {replyTarget && (
+                <div className="reply-preview-bar">
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {t.replyingTo(replyTarget.senderUsername, replyTarget.seqId)} - {replyTarget.excerpt}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '1px 6px', fontSize: 10 }}
+                    onClick={() => setReplyTarget(null)}
+                  >
+                    X
+                  </button>
+                </div>
+              )}
 
               {recording && (
                 <div className="rec-dock">
@@ -2846,6 +3647,16 @@ export default function App() {
                     >
                       {t.commitsBtn(repoCommits.length)}
                     </button>
+                    <button
+                      type="button"
+                      className={`btn ${forgeSubView === 'pulls' ? 'btn-solid' : ''}`}
+                      onClick={() => {
+                        setForgeSubView('pulls');
+                        setSelectedCommit(null);
+                      }}
+                    >
+                      {t.pullRequestsBtn(repoPulls.length)}
+                    </button>
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -3057,6 +3868,223 @@ export default function App() {
                     )}
                   </>
                 )}
+
+                {/* Subview: Local Pull Requests & Bare 3-Way Merge */}
+                {forgeSubView === 'pulls' && (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          className="btn btn-tactical"
+                          onClick={() => {
+                            const nextOpen = !newPrOpen;
+                            setNewPrOpen(nextOpen);
+                            if (nextOpen) {
+                              const target = activeRepo.default_branch || 'main';
+                              const other = activeRepo.branches.find((b) => b.name !== target);
+                              setNewPrTarget(target);
+                              setNewPrSource(other ? other.name : activeRepo.branches[0]?.name || '');
+                            }
+                          }}
+                        >
+                          {t.newPrBtn}
+                        </button>
+                        {selectedPrDetail && (
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => setSelectedPrDetail(null)}
+                          >
+                            {t.allPrsBtn}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {newPrOpen && (
+                      <form onSubmit={handleCreatePullRequest} className="code-frame" style={{ marginLeft: 0, marginBottom: 14, padding: 14 }}>
+                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, fontWeight: 700, marginBottom: 10 }}>
+                          {t.createPrTitle}
+                        </div>
+                        {activeRepo.branches.length < 2 && (
+                          <div style={{ marginBottom: 10, fontFamily: 'var(--font-mono)', fontSize: 11, color: '#facc15' }}>
+                            {t.needTwoBranchesHint}
+                          </div>
+                        )}
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                          <div className="field">
+                            <label>{t.sourceBranchLabel}</label>
+                            <select
+                              className="input mono"
+                              value={newPrSource}
+                              onChange={(e) => setNewPrSource(e.target.value)}
+                              required
+                            >
+                              {activeRepo.branches.map((b) => (
+                                <option key={b.name} value={b.name}>
+                                  {b.name} ({b.short_sha})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label>{t.targetBranchLabel}</label>
+                            <select
+                              className="input mono"
+                              value={newPrTarget}
+                              onChange={(e) => setNewPrTarget(e.target.value)}
+                              required
+                            >
+                              {activeRepo.branches.map((b) => (
+                                <option key={b.name} value={b.name}>
+                                  {b.name} ({b.short_sha})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                        <div className="field">
+                          <input
+                            className="input mono"
+                            placeholder={t.prTitlePlaceholder}
+                            value={newPrTitle}
+                            onChange={(e) => setNewPrTitle(e.target.value)}
+                            required
+                          />
+                        </div>
+                        <div className="field">
+                          <textarea
+                            className="input"
+                            style={{ minHeight: 72, resize: 'vertical' }}
+                            placeholder={t.prDescPlaceholder}
+                            value={newPrDesc}
+                            onChange={(e) => setNewPrDesc(e.target.value)}
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          className="btn btn-solid"
+                          disabled={prBusy || activeRepo.branches.length < 2}
+                        >
+                          {t.openPrBtn}
+                        </button>
+                      </form>
+                    )}
+
+                    {selectedPrDetail ? (
+                      <div className="code-frame" style={{ marginLeft: 0 }}>
+                        <div className="code-bar">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <span className={`tag pr-status-${selectedPrDetail.pull.status}`}>
+                              {t.prStatusLabel(selectedPrDetail.pull.status)}
+                            </span>
+                            <strong>
+                              #{selectedPrDetail.pull.number} {selectedPrDetail.pull.title}
+                            </strong>
+                            <span style={{ color: '#9e9ea9' }}>
+                              ({selectedPrDetail.pull.source_branch} -&gt; {selectedPrDetail.pull.target_branch})
+                            </span>
+                            {selectedPrDetail.diff && (
+                              <span style={{ color: '#4ade80' }}>
+                                [{t.prCommitsCount(selectedPrDetail.diff.ahead_count)}]
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            {selectedPrDetail.pull.status === 'open' && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn btn-tactical"
+                                  disabled={prBusy}
+                                  onClick={() => void handleMergePullRequest(selectedPrDetail.pull)}
+                                >
+                                  {prBusy ? t.mergingPrBtn : t.mergePrBtn}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-danger"
+                                  disabled={prBusy}
+                                  onClick={() => void handleClosePullRequest(selectedPrDetail.pull)}
+                                >
+                                  {t.closePrBtn}
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              className="btn"
+                              onClick={() => setSelectedPrDetail(null)}
+                            >
+                              {t.allPrsBtn}
+                            </button>
+                          </div>
+                        </div>
+
+                        {selectedPrDetail.pull.description && (
+                          <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--line)', color: '#d4d4d8', fontSize: 12.5 }}>
+                            {selectedPrDetail.pull.description}
+                          </div>
+                        )}
+
+                        {selectedPrDetail.diff?.stat && (
+                          <div className="pr-diffstat">{selectedPrDetail.diff.stat}</div>
+                        )}
+
+                        {renderMonospaceCodeBlock(
+                          selectedPrDetail.diff?.patch ||
+                            selectedPrDetail.merge_commit?.patch ||
+                            t.emptyDiff,
+                          true
+                        )}
+                      </div>
+                    ) : repoPulls.length === 0 ? (
+                      <div style={{ padding: 20, border: '1px solid var(--line)', fontFamily: 'var(--font-mono)', fontSize: 12, color: '#9e9ea9' }}>
+                        {t.noPrsYet}
+                      </div>
+                    ) : (
+                      <table className="tree-table">
+                        <thead>
+                          <tr>
+                            <th>#</th>
+                            <th>STATUS</th>
+                            <th>{t.colSubject}</th>
+                            <th>{t.branchLabel}</th>
+                            <th>{t.colAuthor}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {repoPulls.map((pr) => (
+                            <tr key={pr.id}>
+                              <td style={{ width: 64, color: '#facc15' }}>#{pr.number}</td>
+                              <td style={{ width: 100 }}>
+                                <span className={`tag pr-status-${pr.status}`}>
+                                  {t.prStatusLabel(pr.status)}
+                                </span>
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="link-btn"
+                                  onClick={() => void loadPullRequestDetail(activeRepo.slug, pr.id)}
+                                >
+                                  {pr.title}
+                                </button>
+                              </td>
+                              <td style={{ color: '#9e9ea9' }}>
+                                {pr.source_branch} -&gt; {pr.target_branch}
+                              </td>
+                              <td style={{ width: 140, color: '#9e9ea9' }}>
+                                @{pr.author_username || 'member'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </>
+                )}
               </>
             )}
           </main>
@@ -3158,7 +4186,7 @@ export default function App() {
                 <p style={{ color: '#9e9ea9', fontSize: 12.5, marginBottom: 10 }}>
                   {t.vaultBackupDesc}
                 </p>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
                   <input
                     type="password"
                     className="input mono"
@@ -3169,6 +4197,48 @@ export default function App() {
                   <button type="button" className="btn btn-solid" onClick={() => void handleDownloadBackup()}>
                     {t.exportBtn}
                   </button>
+                </div>
+
+                <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 700, marginBottom: 6 }}>
+                    {t.vaultImportHead}
+                  </div>
+                  <p style={{ color: '#9e9ea9', fontSize: 12, marginBottom: 8 }}>
+                    {t.vaultImportDesc}
+                  </p>
+                  <input
+                    ref={vaultFileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    style={{ display: 'none' }}
+                    onChange={handleVaultFileSelected}
+                  />
+                  <div style={{ marginBottom: 8 }}>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => vaultFileInputRef.current?.click()}
+                    >
+                      {vaultImportName ? t.vaultFileSelected(vaultImportName) : t.chooseVaultFileBtn}
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      type="password"
+                      className="input mono"
+                      placeholder={t.vaultPassPlaceholder}
+                      value={vaultImportPass}
+                      onChange={(e) => setVaultImportPass(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-tactical"
+                      disabled={vaultImportBusy || !vaultImportJson}
+                      onClick={() => void handleImportBackup()}
+                    >
+                      {t.importVaultBtn}
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -3187,6 +4257,7 @@ export default function App() {
           <span>{t.sovereignNodeFooter}</span>
         </div>
       </footer>
+      {renderCommandPalette()}
       {renderDesktopModal()}
       {lightboxUrl && (
         <div className="lightbox-backdrop" onClick={() => setLightboxUrl('')}>

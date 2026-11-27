@@ -36,9 +36,10 @@ All binary media follows strict client-side E2EE before hitting `LocalFS` or `S3
 
 ---
 
-## 4. Recovery Kit (PBKDF2-SHA256 Key Vault Backup)
+## 4. Recovery Kit (PBKDF2-SHA256 Export & Restore) & Epoch Key Rotation (`v0.7.0`)
 
-In the right panel (**`ENCRYPTED KEY BACKUP`**):
-- Enter a recovery passphrase (minimum 8 characters) to export your local device private keys wrapped with **`PBKDF2-SHA256` + `AES-256-GCM`** as a portable `.json` backup kit.
-- On a new laptop or wiped browser profile, import your backup file to seamlessly decrypt previous channel history without leaving plaintext private keys on the server.
+- **Key Vault Export & Restore:** In **`[03 // ACCESS & SSH]`** (or directly from **`RESTORE E2EE KEY VAULT`** on the login screen), enter a recovery passphrase (minimum 8 characters) to export or import your local device private keys and cached channel epoch keys encrypted with **`PBKDF2-SHA256` (210,000 rounds) + `AES-256-GCM`** as a portable `.json` backup kit.
+- **Epoch Key Rotation (`ROTATE KEY`):** Click **`ROTATE KEY`** in any channel header to advance `current_epoch`, wrap a fresh 256-bit `AES-256-GCM` key strictly for currently active channel devices, and keep prior epoch keys locally cached so historical messages remain readable while future messages gain Forward Secrecy.
+- **Owner Member Offboarding (`REVOKE`):** When the bunker owner clicks **`REVOKE`** on a departed member in the Roster, the server immediately revokes all active JWT sessions, WebSocket connections, SSH keys, and channel memberships, and the client rotates channel epoch keys so the removed user cannot read new ciphertexts.
+- **Zero-Knowledge `Ctrl+K` Search:** Full-text message search runs strictly in browser memory over already-decrypted channel messages (`0` plaintext search queries sent to the server).
 - Password hashing for node authentication uses **`Argon2id`** (`internal/auth/auth.go`) paired with `HMAC-SHA256` session tokens.

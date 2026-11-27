@@ -63,7 +63,7 @@ docker compose up -d --build
 
 Requires `Go 1.24+`, `Node.js 20+`, `Python 3`, and `git`:
 
-- **Windows Desktop `Setup.exe`:** `.\build-desktop.ps1` (outputs `dist\DevBunker-Setup-0.6.1.exe`)
+- **Windows Desktop `Setup.exe`:** `.\build-desktop.ps1` (outputs `dist\DevBunker-Setup-0.7.0.exe`)
 - **macOS Desktop `.dmg` & `.zip`:** `chmod +x build-macos.sh && ./build-macos.sh` (or `--all` for both `arm64` & `x64`, outputs into `dist/`)
 - **Windows Server CLI:** `.\build.ps1`
 - **Linux / macOS Server CLI:** `chmod +x build.sh && ./build.sh`

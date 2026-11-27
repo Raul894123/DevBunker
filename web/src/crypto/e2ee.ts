@@ -46,11 +46,31 @@ export interface MediaAttachment {
   height?: number;
 }
 
+export interface ReplyReference {
+  msgId: string;
+  seqId: number;
+  senderUsername: string;
+  excerpt: string;
+}
+
+export interface PullRequestAttachment {
+  repoSlug: string;
+  prId: string;
+  prNumber: number;
+  title: string;
+  sourceBranch: string;
+  targetBranch: string;
+  status: 'open' | 'merged' | 'closed';
+  mergeShortSha?: string;
+}
+
 export interface DecryptedPayload {
   v: 1;
   text: string;
   code?: CodeAttachment;
   gitSync?: GitSyncAttachment;
+  prEvent?: PullRequestAttachment;
+  replyTo?: ReplyReference;
   media?: MediaAttachment;
   sentAt: number;
 }
@@ -156,6 +176,24 @@ export function cacheChannelKey(channelId: string, epoch: number, rawKey32: Uint
   const map = loadChannelKeyMap();
   map[`${channelId}:${epoch}`] = bytesToBase64(rawKey32);
   localStorage.setItem(STORAGE_CHANNEL_KEYS, JSON.stringify(map));
+}
+
+export function getAllCachedChannelKeys(channelId: string): Map<number, Uint8Array> {
+  const map = loadChannelKeyMap();
+  const out = new Map<number, Uint8Array>();
+  const prefix = `${channelId}:`;
+  for (const [k, val] of Object.entries(map)) {
+    if (!k.startsWith(prefix) || !val) continue;
+    const epoch = Number(k.slice(prefix.length));
+    if (Number.isFinite(epoch) && epoch > 0) {
+      try {
+        out.set(epoch, base64ToBytes(val));
+      } catch {
+        // Ignore malformed entry
+      }
+    }
+  }
+  return out;
 }
 
 export function generateFreshEpochKey(): Uint8Array {
@@ -413,6 +451,82 @@ export async function exportEncryptedKeyBackup(passphrase: string, accountScope 
     null,
     2
   );
+}
+
+export async function importEncryptedKeyBackup(
+  backupJson: string,
+  passphrase: string,
+  accountScope = 'default'
+): Promise<{ identity: StoredDeviceIdentity; importedChannelKeys: number }> {
+  const parsed = JSON.parse(backupJson) as {
+    bunkerBackupVersion?: number;
+    saltB64?: string;
+    ivB64?: string;
+    ciphertextB64?: string;
+  };
+  if (
+    parsed.bunkerBackupVersion !== 1 ||
+    !parsed.saltB64 ||
+    !parsed.ivB64 ||
+    !parsed.ciphertextB64
+  ) {
+    throw new Error('Invalid DevBunker vault backup format');
+  }
+
+  const salt = base64ToBytes(parsed.saltB64);
+  const iv = base64ToBytes(parsed.ivB64);
+  const ct = base64ToBytes(parsed.ciphertextB64);
+
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    toArrayBuffer(new TextEncoder().encode(passphrase)),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  const aesKey = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: toArrayBuffer(salt), iterations: 210000, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['decrypt']
+  );
+
+  const plainBuf = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: toArrayBuffer(iv) },
+    aesKey,
+    toArrayBuffer(ct)
+  );
+  const bundle = JSON.parse(new TextDecoder().decode(plainBuf)) as {
+    identity?: StoredDeviceIdentity;
+    channelKeys?: Record<string, string>;
+  };
+
+  if (
+    !bundle.identity?.deviceId ||
+    !bundle.identity?.identityPrivatePkcs8B64 ||
+    !bundle.identity?.exchangePrivatePkcs8B64
+  ) {
+    throw new Error('Vault backup missing valid device private keys');
+  }
+
+  const normalizedScope = accountScope.trim().toLowerCase() || 'default';
+  const scopeKey = `${STORAGE_KEY_BUNDLE}:${normalizedScope}`;
+  localStorage.setItem(scopeKey, JSON.stringify(bundle.identity));
+  if (normalizedScope === 'default') {
+    localStorage.setItem(STORAGE_KEY_BUNDLE, JSON.stringify(bundle.identity));
+  }
+
+  const mergedKeys = {
+    ...loadChannelKeyMap(),
+    ...(bundle.channelKeys || {}),
+  };
+  localStorage.setItem(STORAGE_CHANNEL_KEYS, JSON.stringify(mergedKeys));
+
+  return {
+    identity: bundle.identity,
+    importedChannelKeys: Object.keys(bundle.channelKeys || {}).length,
+  };
 }
 
 // --- Phase 3: Client-Side Chunked Media AEAD Encryption ---

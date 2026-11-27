@@ -255,6 +255,60 @@ export interface Translations {
   vaultBackupDesc: string;
   vaultPassPlaceholder: string;
   exportBtn: string;
+
+  // v0.7.0 Features: Epoch Rotation, Vault Restore, Member Revocation, PRs, Replies, Ctrl+K Search
+  rotateKeyBtn: string;
+  rotatingKeyBtn: string;
+  statusEpochRotated: (epoch: number, count: number) => string;
+  statusEpochRotateErr: string;
+  vaultImportHead: string;
+  vaultImportDesc: string;
+  chooseVaultFileBtn: string;
+  vaultFileSelected: (name: string) => string;
+  importVaultBtn: string;
+  statusVaultImported: (count: number) => string;
+  statusVaultImportErr: string;
+  authRestoreVaultToggle: string;
+  revokeMemberBtn: string;
+  revokedTag: string;
+  confirmRevokeMember: (username: string) => string;
+  statusMemberRevoked: (username: string) => string;
+  pullRequestsBtn: (count: number) => string;
+  newPrBtn: string;
+  createPrTitle: string;
+  prTitlePlaceholder: string;
+  prDescPlaceholder: string;
+  sourceBranchLabel: string;
+  targetBranchLabel: string;
+  openPrBtn: string;
+  mergePrBtn: string;
+  mergingPrBtn: string;
+  closePrBtn: string;
+  allPrsBtn: string;
+  noPrsYet: string;
+  prStatusLabel: (status: 'open' | 'merged' | 'closed') => string;
+  prCommitsCount: (count: number) => string;
+  statusPrCreated: (num: number) => string;
+  statusPrMerged: (num: number, sha: string) => string;
+  statusPrClosed: (num: number) => string;
+  inspectPrBtn: string;
+  needTwoBranchesHint: string;
+  replyBtn: string;
+  replyingTo: (username: string, seq: number) => string;
+  cmdPaletteBtn: string;
+  cmdPalettePlaceholder: string;
+  cmdZeroKnowledgeBadge: string;
+  cmdGroupMessages: string;
+  cmdGroupChannels: string;
+  cmdGroupRepos: string;
+  cmdGroupActions: string;
+  cmdNoMatches: string;
+  cmdActionRotateKey: string;
+  cmdActionNewRepo: string;
+  cmdActionNewChannel: string;
+  cmdActionAccessVault: string;
+  cmdActionDesktopNode: string;
+  cmdShortcutHint: string;
 }
 
 const DE: Translations = {
@@ -489,6 +543,59 @@ const DE: Translations = {
     'Exportieren Sie Ihre privaten Geraete- und Kanalschluessel verschluesselt per PBKDF2-SHA256 (210.000 Runden) + AES-256-GCM.',
   vaultPassPlaceholder: 'Tresor-Passwort (8+ Zeichen)',
   exportBtn: 'EXPORTIEREN',
+
+  rotateKeyBtn: 'SCHLUESSEL ROTIEREN',
+  rotatingKeyBtn: 'ROTIERE...',
+  statusEpochRotated: (ep, n) => `EPOCHE #${ep} ROTIERT (${n} GERAETE AKTUALISIERT)`,
+  statusEpochRotateErr: 'SCHLUESSELROTATION FEHLGESCHLAGEN',
+  vaultImportHead: 'E2EE-Backup wiederherstellen',
+  vaultImportDesc: 'Importieren Sie eine JSON-Sicherungsdatei, um Geraete- und Kanalschluessel wiederherzustellen.',
+  chooseVaultFileBtn: 'BACKUP-DATEI WAEHLEN',
+  vaultFileSelected: (name) => `DATEI: ${name}`,
+  importVaultBtn: 'IMPORTIEREN',
+  statusVaultImported: (n) => `E2EE-TRESOR WIEDERHERGESTELLT (${n} KANALSCHLUESSEL)`,
+  statusVaultImportErr: 'TRESOR-IMPORT FEHLGESCHLAGEN',
+  authRestoreVaultToggle: 'E2EE-SCHLUESSEL-BACKUP WIEDERHERSTELLEN',
+  revokeMemberBtn: 'ENTFERNEN',
+  revokedTag: 'ENTFERNT',
+  confirmRevokeMember: (u) => `@${u} dauerhaft widerrufen und alle Kanalschluessel fuer Forward Secrecy rotieren?`,
+  statusMemberRevoked: (u) => `MITGLIED @${u} WIDERRUFEN & SCHLUESSEL ROTIERT`,
+  pullRequestsBtn: (n) => `PULL REQUESTS (${n})`,
+  newPrBtn: '+ NEUER PR',
+  createPrTitle: 'LOKALEN PULL REQUEST EROEFFNEN',
+  prTitlePlaceholder: 'PR-Titel (z.B. E2EE-Epoch-Rotation hinzufuegen)',
+  prDescPlaceholder: 'Optionale Aenderungsbeschreibung...',
+  sourceBranchLabel: 'QUELL-BRANCH',
+  targetBranchLabel: 'ZIEL-BRANCH',
+  openPrBtn: 'PULL REQUEST EROEFFNEN ->',
+  mergePrBtn: 'PR MERGEN ->',
+  mergingPrBtn: 'MERGE...',
+  closePrBtn: 'PR SCHLIESSEN',
+  allPrsBtn: 'ALLE PRS',
+  noPrsYet: 'Noch keine Pull Requests. Erstellen Sie einen Feature-Branch und klicken Sie auf + NEUER PR.',
+  prStatusLabel: (s) => (s === 'merged' ? 'GEMERGT' : s === 'closed' ? 'GESCHLOSSEN' : 'OFFEN'),
+  prCommitsCount: (n) => `${n} Commit(s) voraus`,
+  statusPrCreated: (n) => `PR #${n} EROEFFNET`,
+  statusPrMerged: (n, sha) => `PR #${n} GEMERGT -> ${sha}`,
+  statusPrClosed: (n) => `PR #${n} GESCHLOSSEN`,
+  inspectPrBtn: 'PR ANSEHEN ->',
+  needTwoBranchesHint: 'Mindestens 2 Branches erforderlich. Committen Sie zuerst auf einen Feature-Branch.',
+  replyBtn: 'ANTWORT',
+  replyingTo: (u, seq) => `ANTWORT AN @${u} (SEQ:${seq})`,
+  cmdPaletteBtn: '[STRG+K]',
+  cmdPalettePlaceholder: 'Entschluesselte Nachrichten, Kanaele, Repos, Aktionen suchen...',
+  cmdZeroKnowledgeBadge: 'ZERO-KNOWLEDGE LOKALE SUCHE',
+  cmdGroupMessages: 'ENTSCHLUESSELTE NACHRICHTEN',
+  cmdGroupChannels: 'KANAELE',
+  cmdGroupRepos: 'GIT-REPOSITORIES',
+  cmdGroupActions: 'BEFEHLE',
+  cmdNoMatches: 'Keine Treffer im lokalen Speicher oder Arbeitsbereich.',
+  cmdActionRotateKey: 'Aktuellen Kanalschluessel rotieren (Epoche +1)',
+  cmdActionNewRepo: 'Neues lokales Bare-Repository anlegen',
+  cmdActionNewChannel: 'Neuen E2EE-Kanal erstellen',
+  cmdActionAccessVault: 'SSH-Schluessel & E2EE-Tresor oeffnen',
+  cmdActionDesktopNode: 'Desktop-Knoteneinstellungen oeffnen',
+  cmdShortcutHint: 'ENTER zum Ausfuehren | ESC zum Schliessen',
 };
 
 const EN: Translations = {
@@ -721,6 +828,59 @@ const EN: Translations = {
     'Export your local device private keys and channel epoch keys encrypted via PBKDF2-SHA256 (210,000 rounds) + AES-256-GCM.',
   vaultPassPlaceholder: 'Vault passphrase (8+ chars)',
   exportBtn: 'EXPORT',
+
+  rotateKeyBtn: 'ROTATE KEY',
+  rotatingKeyBtn: 'ROTATING...',
+  statusEpochRotated: (ep, n) => `EPOCH #${ep} ROTATED (${n} DEVICES RE-KEYED)`,
+  statusEpochRotateErr: 'EPOCH ROTATION FAILED',
+  vaultImportHead: 'Restore Encrypted Vault Backup',
+  vaultImportDesc: 'Import a previously exported .json vault file to restore private device keys and channel keys.',
+  chooseVaultFileBtn: 'CHOOSE VAULT FILE',
+  vaultFileSelected: (name) => `FILE: ${name}`,
+  importVaultBtn: 'IMPORT',
+  statusVaultImported: (n) => `E2EE VAULT RESTORED (${n} CHANNEL KEYS)`,
+  statusVaultImportErr: 'VAULT IMPORT FAILED',
+  authRestoreVaultToggle: 'RESTORE E2EE KEY VAULT',
+  revokeMemberBtn: 'REVOKE',
+  revokedTag: 'REVOKED',
+  confirmRevokeMember: (u) => `Permanently revoke @${u} and rotate all channel keys for forward secrecy?`,
+  statusMemberRevoked: (u) => `MEMBER @${u} REVOKED & KEYS ROTATED`,
+  pullRequestsBtn: (n) => `PULL REQUESTS (${n})`,
+  newPrBtn: '+ NEW PR',
+  createPrTitle: 'OPEN LOCAL PULL REQUEST',
+  prTitlePlaceholder: 'PR title (e.g. Implement epoch key rotation)',
+  prDescPlaceholder: 'Optional summary of changes...',
+  sourceBranchLabel: 'SOURCE BRANCH',
+  targetBranchLabel: 'TARGET BRANCH',
+  openPrBtn: 'OPEN PULL REQUEST ->',
+  mergePrBtn: 'MERGE PR ->',
+  mergingPrBtn: 'MERGING...',
+  closePrBtn: 'CLOSE PR',
+  allPrsBtn: 'ALL PRS',
+  noPrsYet: 'No pull requests yet. Push a feature branch and click + NEW PR to review diffs and merge cleanly.',
+  prStatusLabel: (s) => (s === 'merged' ? 'MERGED' : s === 'closed' ? 'CLOSED' : 'OPEN'),
+  prCommitsCount: (n) => `${n} commit(s) ahead`,
+  statusPrCreated: (n) => `PR #${n} OPENED`,
+  statusPrMerged: (n, sha) => `PR #${n} MERGED -> ${sha}`,
+  statusPrClosed: (n) => `PR #${n} CLOSED`,
+  inspectPrBtn: 'INSPECT PR ->',
+  needTwoBranchesHint: 'At least 2 branches are required. Push or commit to a feature branch first.',
+  replyBtn: 'REPLY',
+  replyingTo: (u, seq) => `REPLYING TO @${u} (SEQ:${seq})`,
+  cmdPaletteBtn: '[CTRL+K]',
+  cmdPalettePlaceholder: 'Search decrypted messages, channels, repos, or commands...',
+  cmdZeroKnowledgeBadge: 'ZERO-KNOWLEDGE LOCAL SEARCH',
+  cmdGroupMessages: 'DECRYPTED MESSAGES (IN MEMORY)',
+  cmdGroupChannels: 'CHANNELS',
+  cmdGroupRepos: 'GIT REPOSITORIES',
+  cmdGroupActions: 'QUICK ACTIONS',
+  cmdNoMatches: 'No matching entries in local decrypted memory or workspace.',
+  cmdActionRotateKey: 'Rotate active channel key (Epoch +1)',
+  cmdActionNewRepo: 'Create new local bare Git repository',
+  cmdActionNewChannel: 'Create new E2EE channel',
+  cmdActionAccessVault: 'Open SSH Keys & E2EE Vault',
+  cmdActionDesktopNode: 'Open Desktop Node & Tray Settings',
+  cmdShortcutHint: 'ENTER to jump | ESC to close',
 };
 
 const ES: Translations = {
@@ -955,6 +1115,59 @@ const ES: Translations = {
     'Exporta tus claves privadas del dispositivo y de canales cifradas con PBKDF2-SHA256 (210.000 rondas) + AES-256-GCM.',
   vaultPassPlaceholder: 'Contrasena de respaldo (8+ caracteres)',
   exportBtn: 'EXPORTAR',
+
+  rotateKeyBtn: 'ROTAR CLAVE',
+  rotatingKeyBtn: 'ROTANDO...',
+  statusEpochRotated: (ep, n) => `EPOCA #${ep} ROTADA (${n} DISPOSITIVOS)`,
+  statusEpochRotateErr: 'ERROR AL ROTAR CLAVE',
+  vaultImportHead: 'Restaurar respaldo cifrado',
+  vaultImportDesc: 'Importa un archivo .json exportado para recuperar tus claves privadas y de canales.',
+  chooseVaultFileBtn: 'ELEGIR ARCHIVO VAULT',
+  vaultFileSelected: (name) => `ARCHIVO: ${name}`,
+  importVaultBtn: 'IMPORTAR',
+  statusVaultImported: (n) => `BOVEDA RESTAURADA (${n} CLAVES DE CANAL)`,
+  statusVaultImportErr: 'ERROR AL IMPORTAR BOVEDA',
+  authRestoreVaultToggle: 'RESTAURAR BOVEDA DE CLAVES E2EE',
+  revokeMemberBtn: 'REVOCAR',
+  revokedTag: 'REVOCADO',
+  confirmRevokeMember: (u) => `Revocar a @${u} permanentemente y rotar todas las claves de canal?`,
+  statusMemberRevoked: (u) => `@${u} REVOCADO Y CLAVES ROTADAS`,
+  pullRequestsBtn: (n) => `PULL REQUESTS (${n})`,
+  newPrBtn: '+ NUEVO PR',
+  createPrTitle: 'ABRIR PULL REQUEST LOCAL',
+  prTitlePlaceholder: 'Titulo del PR (ej. Rotacion de claves)',
+  prDescPlaceholder: 'Descripcion opcional de cambios...',
+  sourceBranchLabel: 'RAMA ORIGEN',
+  targetBranchLabel: 'RAMA DESTINO',
+  openPrBtn: 'ABRIR PULL REQUEST ->',
+  mergePrBtn: 'FUSIONAR PR ->',
+  mergingPrBtn: 'FUSIONANDO...',
+  closePrBtn: 'CERRAR PR',
+  allPrsBtn: 'TODOS LOS PRS',
+  noPrsYet: 'Aun no hay Pull Requests. Crea una rama secundaria y pulsa + NUEVO PR.',
+  prStatusLabel: (s) => (s === 'merged' ? 'FUSIONADO' : s === 'closed' ? 'CERRADO' : 'ABIERTO'),
+  prCommitsCount: (n) => `${n} commit(s) por delante`,
+  statusPrCreated: (n) => `PR #${n} ABIERTO`,
+  statusPrMerged: (n, sha) => `PR #${n} FUSIONADO -> ${sha}`,
+  statusPrClosed: (n) => `PR #${n} CERRADO`,
+  inspectPrBtn: 'VER PR ->',
+  needTwoBranchesHint: 'Se requieren al menos 2 ramas. Crea una rama secundaria primero.',
+  replyBtn: 'RESPONDER',
+  replyingTo: (u, seq) => `RESPONDIENDO A @${u} (SEQ:${seq})`,
+  cmdPaletteBtn: '[CTRL+K]',
+  cmdPalettePlaceholder: 'Buscar mensajes descifrados, canales, repos o acciones...',
+  cmdZeroKnowledgeBadge: 'BUSQUEDA LOCAL ZERO-KNOWLEDGE',
+  cmdGroupMessages: 'MENSAJES DESCIFRADOS (EN MEMORIA)',
+  cmdGroupChannels: 'CANALES',
+  cmdGroupRepos: 'REPOSITORIOS GIT',
+  cmdGroupActions: 'ACCIONES RAPIDAS',
+  cmdNoMatches: 'Sin resultados en la memoria local o espacio de trabajo.',
+  cmdActionRotateKey: 'Rotar clave del canal actual (Epoca +1)',
+  cmdActionNewRepo: 'Crear nuevo repositorio Git bare',
+  cmdActionNewChannel: 'Crear nuevo canal E2EE',
+  cmdActionAccessVault: 'Abrir claves SSH y boveda E2EE',
+  cmdActionDesktopNode: 'Abrir configuracion del nodo Desktop',
+  cmdShortcutHint: 'ENTER para abrir | ESC para cerrar',
 };
 
 const RU: Translations = {
@@ -1189,6 +1402,59 @@ const RU: Translations = {
     'Экспортируйте приватные ключи устройства и каналов под паролем через PBKDF2-SHA256 (210 000 раундов) + AES-256-GCM.',
   vaultPassPlaceholder: 'Пароль архива (8+ символов)',
   exportBtn: 'ЭКСПОРТ',
+
+  rotateKeyBtn: 'СМЕНИТЬ КЛЮЧ',
+  rotatingKeyBtn: 'РОТАЦИЯ...',
+  statusEpochRotated: (ep, n) => `ЭПОХА #${ep} ОБНОВЛЕНА (${n} УСТР.)`,
+  statusEpochRotateErr: 'ОШИБКА РОТАЦИИ КЛЮЧА',
+  vaultImportHead: 'Восстановить E2EE-ключи из бэкапа',
+  vaultImportDesc: 'Импортируйте сохранённый .json-архив, чтобы восстановить ключи устройства и всех каналов.',
+  chooseVaultFileBtn: 'ВЫБРАТЬ ФАЙЛ БЭКАПА',
+  vaultFileSelected: (name) => `ФАЙЛ: ${name}`,
+  importVaultBtn: 'ИМПОРТ',
+  statusVaultImported: (n) => `КЛЮЧИ ВОССТАНОВЛЕНЫ (${n} КЛЮЧЕЙ КАНАЛОВ)`,
+  statusVaultImportErr: 'ОШИБКА ИМПОРТА ХРАНИЛИЩА',
+  authRestoreVaultToggle: 'ВОССТАНОВИТЬ E2EE-КЛЮЧИ ИЗ ФАЙЛА',
+  revokeMemberBtn: 'ИСКЛЮЧИТЬ',
+  revokedTag: 'ОТОЗВАН',
+  confirmRevokeMember: (u) => `Отозвать доступ у @${u} и автоматически сменить ключи всех каналов (Forward Secrecy)?`,
+  statusMemberRevoked: (u) => `@${u} ОТОЗВАН, КЛЮЧИ КАНАЛОВ СМЕНЕНЫ`,
+  pullRequestsBtn: (n) => `PULL REQUESTS (${n})`,
+  newPrBtn: '+ НОВЫЙ PR',
+  createPrTitle: 'СОЗДАТЬ ЛОКАЛЬНЫЙ PULL REQUEST',
+  prTitlePlaceholder: 'Название PR (напр. Добавить ротацию ключей)',
+  prDescPlaceholder: 'Краткое описание изменений (необязательно)...',
+  sourceBranchLabel: 'ВЕТКА-ИСТОЧНИК',
+  targetBranchLabel: 'ЦЕЛЕВАЯ ВЕТКА',
+  openPrBtn: 'ОТКРЫТЬ PULL REQUEST ->',
+  mergePrBtn: 'ВЛИТЬ PR ->',
+  mergingPrBtn: 'СЛИЯНИЕ...',
+  closePrBtn: 'ЗАКРЫТЬ PR',
+  allPrsBtn: 'ВСЕ PR',
+  noPrsYet: 'Pull Request-ов пока нет. Сделайте коммит в отдельную ветку и нажмите + НОВЫЙ PR.',
+  prStatusLabel: (s) => (s === 'merged' ? 'ВЛИТ' : s === 'closed' ? 'ЗАКРЫТ' : 'ОТКРЫТ'),
+  prCommitsCount: (n) => `Коммитов впереди: ${n}`,
+  statusPrCreated: (n) => `PR #${n} СОЗДАН`,
+  statusPrMerged: (n, sha) => `PR #${n} ВЛИТ -> ${sha}`,
+  statusPrClosed: (n) => `PR #${n} ЗАКРЫТ`,
+  inspectPrBtn: 'ОТКРЫТЬ PR ->',
+  needTwoBranchesHint: 'Нужно минимум 2 ветки. Сначала отправьте коммит в отдельную feature-ветку.',
+  replyBtn: 'ОТВЕТ',
+  replyingTo: (u, seq) => `ОТВЕТ ДЛЯ @${u} (SEQ:${seq})`,
+  cmdPaletteBtn: '[CTRL+K]',
+  cmdPalettePlaceholder: 'Поиск по расшифрованным сообщениям, каналам, репо, командам...',
+  cmdZeroKnowledgeBadge: 'ЛОКАЛЬНЫЙ ZERO-KNOWLEDGE ПОИСК',
+  cmdGroupMessages: 'РАСШИФРОВАННЫЕ СООБЩЕНИЯ (В ПАМЯТИ)',
+  cmdGroupChannels: 'КАНАЛЫ',
+  cmdGroupRepos: 'GIT-РЕПОЗИТОРИИ',
+  cmdGroupActions: 'БЫСТРЫЕ КОМАНДЫ',
+  cmdNoMatches: 'Ничего не найдено в расшифрованной истории или рабочей области.',
+  cmdActionRotateKey: 'Ротировать ключ текущего канала (Эпоха +1)',
+  cmdActionNewRepo: 'Создать новый локальный bare Git-репозиторий',
+  cmdActionNewChannel: 'Создать новый E2EE-канал',
+  cmdActionAccessVault: 'Открыть SSH-ключи и E2EE-хранилище',
+  cmdActionDesktopNode: 'Открыть настройки Desktop-узла',
+  cmdShortcutHint: 'ENTER перейти | ESC закрыть',
 };
 
 export const TRANSLATIONS: Record<LangCode, Translations> = {

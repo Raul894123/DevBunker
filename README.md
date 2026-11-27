@@ -153,7 +153,7 @@ Deep dive: **[`docs/CRYPTOGRAPHY.md`](docs/CRYPTOGRAPHY.md)**.
 ## Quickstart (Target CLI & Docker)
 
 > [!TIP]
-> **Project Status:** **v0.6.1** is live! Adds **full 4-language UI & Desktop localization (`DE - Deutsch`, `EN - English`, `ES - Español`, `RU - Русский`), macOS Desktop Installers (Apple Silicon `arm64` & Intel `x64` `.dmg` + `./build-macos.sh`), & Multi-Page GitHub Wiki** on top of **End-to-End Encrypted Voice Notes (live waveform + 1x/1.5x/2x player), Photos/Screenshots (Ctrl+V paste + local EXIF stripping + zoom), Video Streaming, and Pluggable `LocalFS` <-> `S3/MinIO` SigV4 Chunk Store**.
+> **Project Status:** **v0.7.0** is live! Adds **Local Bare-Repo Pull Requests (`git merge-tree` 3-way merge + live branch diffs + encrypted `[GIT // PR]` chat cards), E2EE Epoch Key Rotation & Owner Member Offboarding (forward secrecy + instant JWT/WS/SSH revocation), Encrypted Vault Restore (`.json` import on Login & Access tabs), Zero-Knowledge `Ctrl+K` Command Palette (in-memory plaintext search), & Message Replies** across all 4 alphabetical UI languages (`DE`, `EN`, `ES`, `RU`), alongside **Encrypted Voice/Photos/Video (`LocalFS` <-> `S3`)** and **Windows / macOS (`arm64` & `x64`) / Linux** Desktop installers.
 
 ### Option 1: Install DevBunker Desktop (Recommended)
 1. Download the native installer for your OS from **[GitHub Releases](https://github.com/Raul894123/DevBunker/releases)**:

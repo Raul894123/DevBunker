@@ -88,6 +88,7 @@ func (s *Server) Handler() http.Handler {
 	// Authenticated User & Invite endpoints
 	mux.HandleFunc("GET /api/v1/me", s.withAuth(s.handleMe))
 	mux.HandleFunc("GET /api/v1/users", s.withAuth(s.handleListUsers))
+	mux.HandleFunc("POST /api/v1/users/{id}/revoke", s.withAuth(s.handleRevokeUser))
 	mux.HandleFunc("POST /api/v1/invites", s.withAuth(s.handleCreateInvite))
 	mux.HandleFunc("GET /api/v1/invites", s.withAuth(s.handleListInvites))
 
@@ -97,10 +98,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/channels/{id}/devices", s.withAuth(s.handleListChannelDevices))
 	mux.HandleFunc("GET /api/v1/channels/{id}/epoch-keys", s.withAuth(s.handleGetEpochKeys))
 	mux.HandleFunc("POST /api/v1/channels/{id}/epoch-keys", s.withAuth(s.handleSaveEpochKeys))
+	mux.HandleFunc("POST /api/v1/channels/{id}/rotate-epoch", s.withAuth(s.handleRotateChannelEpoch))
 	mux.HandleFunc("GET /api/v1/channels/{id}/messages", s.withAuth(s.handleListMessages))
 	mux.HandleFunc("POST /api/v1/channels/{id}/messages", s.withAuth(s.handlePostMessage))
 
-	// Local Git Forge & Chat-to-Repo Bridge (Phase 2)
+	// Local Git Forge, Pull Requests & Chat-to-Repo Bridge
 	mux.HandleFunc("GET /api/v1/repos", s.withAuth(s.handleListRepos))
 	mux.HandleFunc("POST /api/v1/repos", s.withAuth(s.handleCreateRepo))
 	mux.HandleFunc("GET /api/v1/repos/{slug}/branches", s.withAuth(s.handleRepoBranches))
@@ -109,6 +111,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/repos/{slug}/commits", s.withAuth(s.handleRepoCommits))
 	mux.HandleFunc("GET /api/v1/repos/{slug}/commits/{sha}", s.withAuth(s.handleRepoCommitDetail))
 	mux.HandleFunc("POST /api/v1/repos/{slug}/chat-commit", s.withAuth(s.handleChatCommit))
+	mux.HandleFunc("GET /api/v1/repos/{slug}/pulls", s.withAuth(s.handleListPullRequests))
+	mux.HandleFunc("POST /api/v1/repos/{slug}/pulls", s.withAuth(s.handleCreatePullRequest))
+	mux.HandleFunc("GET /api/v1/repos/{slug}/pulls/{id}", s.withAuth(s.handleGetPullRequest))
+	mux.HandleFunc("POST /api/v1/repos/{slug}/pulls/{id}/merge", s.withAuth(s.handleMergePullRequest))
+	mux.HandleFunc("POST /api/v1/repos/{slug}/pulls/{id}/close", s.withAuth(s.handleClosePullRequest))
 
 	// SSH Public Keys Management
 	mux.HandleFunc("GET /api/v1/ssh-keys", s.withAuth(s.handleListSSHKeys))
@@ -168,6 +175,12 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusUnauthorized, err.Error())
 			return
 		}
+		user, err := s.store.GetUserByID(r.Context(), claims.UserID)
+		if err != nil || user.Role == "revoked" {
+			writeError(w, http.StatusUnauthorized, "session revoked")
+			return
+		}
+		claims.Role = user.Role
 		ctx := context.WithValue(r.Context(), claimsKey, claims)
 		next(w, r.WithContext(ctx))
 	}
@@ -192,7 +205,7 @@ func (s *Server) handleNodeStatus(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name":                 "DevBunker",
-		"version":              "0.6.1",
+		"version":              "0.7.0",
 		"initialized":          userCount > 0,
 		"user_count":           userCount,
 		"repo_count":           len(repos),
@@ -407,6 +420,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, auth.ErrInvalidCredentials.Error())
 		return
 	}
+	if user.Role == "revoked" {
+		writeError(w, http.StatusForbidden, "account has been revoked")
+		return
+	}
 	ok, err := auth.VerifyPassword(req.Password, user.PasswordHash)
 	if err != nil || !ok {
 		writeError(w, http.StatusUnauthorized, auth.ErrInvalidCredentials.Error())
@@ -474,6 +491,41 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 		"users":           users,
 		"online_user_ids": s.hub.OnlineUserIDs(),
 	})
+}
+
+func (s *Server) handleRevokeUser(w http.ResponseWriter, r *http.Request) {
+	claims := getClaims(r)
+	if claims.Role != "owner" {
+		writeError(w, http.StatusForbidden, "only bunker owner can revoke members")
+		return
+	}
+	targetID := strings.TrimSpace(r.PathValue("id"))
+	if targetID == "" {
+		writeError(w, http.StatusBadRequest, "user id is required")
+		return
+	}
+	if targetID == claims.UserID {
+		writeError(w, http.StatusBadRequest, "owner cannot revoke self")
+		return
+	}
+	if err := s.store.RevokeUser(r.Context(), targetID); err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "user not found")
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	s.hub.DisconnectUser(targetID)
+	s.hub.BroadcastAll(chat.Event{
+		Type: "member.revoked",
+		Payload: map[string]any{
+			"user_id":    targetID,
+			"revoked_by": claims.Username,
+		},
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"revoked": targetID})
 }
 
 func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
@@ -648,6 +700,67 @@ func (s *Server) handleSaveEpochKeys(w http.ResponseWriter, r *http.Request) {
 		Payload: map[string]any{"channel_id": chID, "updated_by": claims.DeviceID},
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"saved": len(req.WrappedKeys)})
+}
+
+func (s *Server) handleRotateChannelEpoch(w http.ResponseWriter, r *http.Request) {
+	claims := getClaims(r)
+	chID := r.PathValue("id")
+	ctx := r.Context()
+	ok, err := s.store.IsChannelMember(ctx, chID, claims.UserID)
+	if err != nil || !ok {
+		writeError(w, http.StatusForbidden, "not a member of this channel")
+		return
+	}
+
+	var req struct {
+		Epoch       int64                     `json:"epoch"`
+		WrappedKeys []storage.WrappedEpochKey `json:"wrapped_keys"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.WrappedKeys) == 0 {
+		writeError(w, http.StatusBadRequest, "epoch and wrapped_keys array are required")
+		return
+	}
+
+	ch, err := s.store.GetChannel(ctx, chID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "channel not found")
+		return
+	}
+	if req.Epoch != ch.CurrentEpoch+1 {
+		writeError(w, http.StatusConflict, "stale channel epoch")
+		return
+	}
+
+	now := time.Now().UnixMilli()
+	for i := range req.WrappedKeys {
+		req.WrappedKeys[i].ChannelID = chID
+		req.WrappedKeys[i].Epoch = req.Epoch
+		req.WrappedKeys[i].SenderDevice = claims.DeviceID
+		req.WrappedKeys[i].CreatedAt = now
+	}
+	if err := s.store.SaveWrappedEpochKeys(ctx, req.WrappedKeys); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := s.store.UpdateChannelEpoch(ctx, chID, req.Epoch); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+
+	s.notifyChannelMembers(ctx, chID, chat.Event{
+		Type:    "epoch.rotated",
+		Channel: chID,
+		Payload: map[string]any{
+			"channel_id": chID,
+			"epoch":      req.Epoch,
+			"rotated_by": claims.Username,
+		},
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"channel_id":    chID,
+		"epoch":         req.Epoch,
+		"wrapped_count": len(req.WrappedKeys),
+	})
 }
 
 func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
@@ -1057,6 +1170,240 @@ func (s *Server) handleChatCommit(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// --- Local Pull Requests Handlers ---
+
+func (s *Server) handleListPullRequests(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	repo, err := s.store.GetRepositoryBySlug(r.Context(), slug)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "repository not found")
+		return
+	}
+	pulls, err := s.store.ListPullRequests(r.Context(), repo.Slug)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if pulls == nil {
+		pulls = []storage.PullRequest{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"pulls": pulls})
+}
+
+func (s *Server) handleCreatePullRequest(w http.ResponseWriter, r *http.Request) {
+	if s.forge == nil {
+		writeError(w, http.StatusServiceUnavailable, "git engine disabled")
+		return
+	}
+	claims := getClaims(r)
+	slug := r.PathValue("slug")
+	ctx := r.Context()
+
+	repo, err := s.store.GetRepositoryBySlug(ctx, slug)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "repository not found")
+		return
+	}
+
+	var req struct {
+		Title        string `json:"title"`
+		Description  string `json:"description"`
+		SourceBranch string `json:"source_branch"`
+		TargetBranch string `json:"target_branch"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	req.Title = strings.TrimSpace(req.Title)
+	req.SourceBranch = strings.TrimSpace(req.SourceBranch)
+	req.TargetBranch = strings.TrimSpace(req.TargetBranch)
+	if req.TargetBranch == "" {
+		req.TargetBranch = repo.DefaultBranch
+	}
+	if req.Title == "" || req.SourceBranch == "" {
+		writeError(w, http.StatusBadRequest, "title and source_branch are required")
+		return
+	}
+	if req.SourceBranch == req.TargetBranch {
+		writeError(w, http.StatusBadRequest, "source_branch and target_branch must differ")
+		return
+	}
+
+	diff, err := s.forge.DiffBranches(ctx, repo.Slug, req.TargetBranch, req.SourceBranch)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	rawID, _ := auth.GenerateRandomCode(10)
+	now := time.Now().UnixMilli()
+	created, err := s.store.CreatePullRequest(ctx, storage.PullRequest{
+		ID:           "pr_" + rawID,
+		RepoSlug:     repo.Slug,
+		Title:        req.Title,
+		Description:  strings.TrimSpace(req.Description),
+		SourceBranch: diff.SourceBranch,
+		TargetBranch: diff.TargetBranch,
+		Status:       "open",
+		AuthorUserID: claims.UserID,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	s.hub.BroadcastAll(chat.Event{
+		Type:    "pr.updated",
+		Channel: repo.LinkedChannelID,
+		Payload: map[string]any{
+			"repo_slug": repo.Slug,
+			"pull":      created,
+		},
+	})
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"pull": created,
+		"diff": diff,
+	})
+}
+
+func (s *Server) handleGetPullRequest(w http.ResponseWriter, r *http.Request) {
+	if s.forge == nil {
+		writeError(w, http.StatusServiceUnavailable, "git engine disabled")
+		return
+	}
+	slug := r.PathValue("slug")
+	prID := r.PathValue("id")
+	ctx := r.Context()
+
+	pr, err := s.store.GetPullRequest(ctx, slug, prID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "pull request not found")
+		return
+	}
+
+	resp := map[string]any{"pull": pr}
+	if pr.Status == "open" {
+		if diff, err := s.forge.DiffBranches(ctx, pr.RepoSlug, pr.TargetBranch, pr.SourceBranch); err == nil {
+			resp["diff"] = diff
+		}
+	} else if pr.MergeSHA != "" {
+		if detail, err := s.forge.GetCommitDetail(ctx, pr.RepoSlug, pr.MergeSHA); err == nil {
+			resp["merge_commit"] = detail
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleMergePullRequest(w http.ResponseWriter, r *http.Request) {
+	if s.forge == nil {
+		writeError(w, http.StatusServiceUnavailable, "git engine disabled")
+		return
+	}
+	claims := getClaims(r)
+	slug := r.PathValue("slug")
+	prID := r.PathValue("id")
+	ctx := r.Context()
+
+	repo, err := s.store.GetRepositoryBySlug(ctx, slug)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "repository not found")
+		return
+	}
+	pr, err := s.store.GetPullRequest(ctx, repo.Slug, prID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "pull request not found")
+		return
+	}
+	if pr.Status != "open" {
+		writeError(w, http.StatusConflict, "pull request is not open")
+		return
+	}
+
+	mergeMsg := fmt.Sprintf("Merge PR #%d: %s", pr.Number, pr.Title)
+	commitInfo, err := s.forge.MergeBranches(
+		ctx,
+		repo.Slug,
+		pr.SourceBranch,
+		pr.TargetBranch,
+		mergeMsg,
+		claims.Username,
+		claims.Username+"@devbunker.local",
+	)
+	if err != nil {
+		if errors.Is(err, git.ErrMergeConflict) || errors.Is(err, git.ErrNothingToMerge) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	now := time.Now().UnixMilli()
+	if err := s.store.UpdatePullRequestStatus(ctx, pr.ID, "merged", commitInfo.SHA, now, now); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	pr.Status = "merged"
+	pr.MergeSHA = commitInfo.SHA
+	pr.UpdatedAt = now
+	pr.MergedAt = now
+
+	s.hub.BroadcastAll(chat.Event{
+		Type:    "pr.updated",
+		Channel: repo.LinkedChannelID,
+		Payload: map[string]any{
+			"repo_slug": repo.Slug,
+			"pull":      pr,
+		},
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"pull":   pr,
+		"commit": commitInfo,
+	})
+}
+
+func (s *Server) handleClosePullRequest(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	prID := r.PathValue("id")
+	ctx := r.Context()
+
+	repo, err := s.store.GetRepositoryBySlug(ctx, slug)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "repository not found")
+		return
+	}
+	pr, err := s.store.GetPullRequest(ctx, repo.Slug, prID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "pull request not found")
+		return
+	}
+	if pr.Status != "open" {
+		writeError(w, http.StatusConflict, "pull request is not open")
+		return
+	}
+
+	now := time.Now().UnixMilli()
+	if err := s.store.UpdatePullRequestStatus(ctx, pr.ID, "closed", "", now, 0); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	pr.Status = "closed"
+	pr.UpdatedAt = now
+
+	s.hub.BroadcastAll(chat.Event{
+		Type:    "pr.updated",
+		Channel: repo.LinkedChannelID,
+		Payload: map[string]any{
+			"repo_slug": repo.Slug,
+			"pull":      pr,
+		},
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"pull": pr})
+}
+
 // --- SSH Public Keys Endpoints ---
 
 func (s *Server) handleListSSHKeys(w http.ResponseWriter, r *http.Request) {
@@ -1328,10 +1675,16 @@ func (s *Server) handleGitHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if claims, err := s.tokens.Verify(secret); err == nil {
-			pushedBy = claims.Username
+			u, uErr := s.store.GetUserByID(ctx, claims.UserID)
+			if uErr != nil || u.Role == "revoked" {
+				w.Header().Set("WWW-Authenticate", `Basic realm="DevBunker Git"`)
+				http.Error(w, "Account revoked", http.StatusUnauthorized)
+				return
+			}
+			pushedBy = u.Username
 		} else {
 			user, err := s.store.GetUserByUsername(ctx, username)
-			if err != nil {
+			if err != nil || user.Role == "revoked" {
 				w.Header().Set("WWW-Authenticate", `Basic realm="DevBunker Git"`)
 				http.Error(w, "Invalid credentials", http.StatusUnauthorized)
 				return
@@ -1374,6 +1727,11 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	claims, err := s.tokens.Verify(token)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "invalid token")
+		return
+	}
+	user, err := s.store.GetUserByID(r.Context(), claims.UserID)
+	if err != nil || user.Role == "revoked" {
+		writeError(w, http.StatusUnauthorized, "session revoked")
 		return
 	}
 

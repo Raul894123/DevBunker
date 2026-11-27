@@ -51,7 +51,7 @@ DevBunker runs an embedded pure-Go SSH server on port `2222` (no system OpenSSH 
 
 ---
 
-## 4. Signature Feature: One-Click `PUSH TO REPO ->` from E2EE Chat
+## 4. Signature Feature: One-Click `PUSH TO REPO ->` from E2EE Chat & Local Pull Requests (`v0.7.0`)
 
 Stop copy-pasting code snippets and `.patch` files out of Slack/Telegram!
 
@@ -66,3 +66,9 @@ Stop copy-pasting code snippets and `.patch` files out of Slack/Telegram!
    - **Commit Message**
 4. Click **`COMMIT & SYNC ->`**.
 5. DevBunker executes the Git commit immediately and broadcasts a live **`[GIT // SYNC]`** card back into the channel with the commit SHA and an interactive **`INSPECT DIFF ->`** viewer.
+
+### Local Pull Requests & Bare-Repo 3-Way Merge
+Open **`[02 // GIT FORGE]` -> `PULL REQUESTS`**:
+- Open a PR between any source feature branch and target branch (e.g. `feat/auth -> main`).
+- Inspect ahead commits, diffstat, and unified colorized diffs calculated directly inside the bare Git repository.
+- Click **`MERGE PR ->`** to execute an isolated pure bare-repo 3-way merge via `git merge-tree --write-tree` + two-parent `git commit-tree` (automatically rejecting conflicts with `409 Conflict` without leaving dirty working trees) and broadcast an encrypted **`[GIT // PR]`** status card to the linked channel.

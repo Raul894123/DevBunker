@@ -111,12 +111,40 @@ func TestSQLiteLifecycleAndEngineSwitchIntegrity(t *testing.T) {
 		t.Fatalf("expected SeqID 1, got %d", storedMsg.SeqID)
 	}
 
+	// Create a repository and a Pull Request so snapshot parity covers PRs
+	if err := src.CreateRepository(ctx, storage.Repository{
+		ID:            "repo_1",
+		Slug:          "core-repo",
+		Description:   "Core",
+		DefaultBranch: "main",
+		IsPrivate:     true,
+		CreatedBy:     user.ID,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}); err != nil {
+		t.Fatalf("create repo: %v", err)
+	}
+	if _, err := src.CreatePullRequest(ctx, storage.PullRequest{
+		ID:           "pr_1",
+		RepoSlug:     "core-repo",
+		Title:        "feat: test pr",
+		Description:  "snapshot check",
+		SourceBranch: "feat/x",
+		TargetBranch: "main",
+		Status:       "open",
+		AuthorUserID: user.ID,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}); err != nil {
+		t.Fatalf("create pull request: %v", err)
+	}
+
 	// Test lossless ExportSnapshot -> ImportSnapshot migration engine
 	snap, err := src.ExportSnapshot(ctx)
 	if err != nil {
 		t.Fatalf("export snapshot: %v", err)
 	}
-	if len(snap.Messages) != 1 || snap.CiphertextSHA256 == "" {
+	if len(snap.Messages) != 1 || len(snap.PullRequests) != 1 || snap.CiphertextSHA256 == "" {
 		t.Fatalf("unexpected snapshot contents: %+v", snap)
 	}
 
@@ -137,5 +165,13 @@ func TestSQLiteLifecycleAndEngineSwitchIntegrity(t *testing.T) {
 	}
 	if len(msgs) != 1 || msgs[0].CiphertextEnvelope != storedMsg.CiphertextEnvelope || !msgs[0].HasCodeSnippet {
 		t.Fatalf("migrated message mismatch: %+v", msgs)
+	}
+
+	pulls, err := dst.ListPullRequests(ctx, "core-repo")
+	if err != nil {
+		t.Fatalf("list migrated pull requests: %v", err)
+	}
+	if len(pulls) != 1 || pulls[0].Title != "feat: test pr" || pulls[0].Number != 1 {
+		t.Fatalf("migrated PR mismatch: %+v", pulls)
 	}
 }

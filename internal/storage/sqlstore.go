@@ -182,6 +182,22 @@ func (s *SQLStore) Migrate(ctx context.Context) error {
 			created_at BIGINT NOT NULL,
 			updated_at BIGINT NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS pull_requests (
+			id TEXT PRIMARY KEY,
+			number INT NOT NULL,
+			repo_slug TEXT NOT NULL REFERENCES repositories(slug) ON DELETE CASCADE,
+			title TEXT NOT NULL,
+			description TEXT NOT NULL DEFAULT '',
+			source_branch TEXT NOT NULL,
+			target_branch TEXT NOT NULL,
+			status TEXT NOT NULL DEFAULT 'open',
+			author_user_id TEXT NOT NULL REFERENCES users(id),
+			merge_sha TEXT NOT NULL DEFAULT '',
+			created_at BIGINT NOT NULL,
+			updated_at BIGINT NOT NULL,
+			merged_at BIGINT NOT NULL DEFAULT 0,
+			UNIQUE(repo_slug, number)
+		);`,
 		`CREATE TABLE IF NOT EXISTS ssh_keys (
 			id TEXT PRIMARY KEY,
 			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -269,6 +285,42 @@ func (s *SQLStore) ListUsers(ctx context.Context) ([]User, error) {
 		out = append(out, u)
 	}
 	return out, rows.Err()
+}
+
+// RevokeUser transitions a non-owner account to "revoked" and strips active channel/SSH/epoch access
+// while preserving historical foreign keys for past encrypted messages and device signatures.
+func (s *SQLStore) RevokeUser(ctx context.Context, userID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var role string
+	qSel := s.rebind(`SELECT role FROM users WHERE id = ?`)
+	if err := tx.QueryRowContext(ctx, qSel, userID).Scan(&role); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if role == "owner" {
+		return errors.New("cannot revoke owner account")
+	}
+
+	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE users SET role = 'revoked' WHERE id = ?`), userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM channel_members WHERE user_id = ?`), userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM ssh_keys WHERE user_id = ?`), userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM wrapped_epoch_keys WHERE recipient_device_id IN (SELECT id FROM devices WHERE user_id = ?)`), userID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *SQLStore) CreateInvite(ctx context.Context, inv Invite) error {
@@ -460,6 +512,22 @@ func (s *SQLStore) IsChannelMember(ctx context.Context, channelID, userID string
 		return false, err
 	}
 	return cnt > 0, nil
+}
+
+func (s *SQLStore) UpdateChannelEpoch(ctx context.Context, channelID string, nextEpoch int64) error {
+	q := s.rebind(`UPDATE channels SET current_epoch = ? WHERE id = ? AND current_epoch < ?`)
+	res, err := s.db.ExecContext(ctx, q, nextEpoch, channelID, nextEpoch)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return errors.New("stale epoch or channel not found")
+	}
+	return nil
 }
 
 func (s *SQLStore) SaveWrappedEpochKeys(ctx context.Context, keys []WrappedEpochKey) error {
@@ -662,6 +730,100 @@ func (s *SQLStore) TouchRepositoryUpdated(ctx context.Context, slug string, upda
 	return err
 }
 
+func (s *SQLStore) CreatePullRequest(ctx context.Context, pr PullRequest) (*PullRequest, error) {
+	pr.RepoSlug = strings.ToLower(strings.TrimSpace(pr.RepoSlug))
+	if pr.Status == "" {
+		pr.Status = "open"
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var nextNum int
+	qMax := s.rebind(`SELECT COALESCE(MAX(number), 0) + 1 FROM pull_requests WHERE repo_slug = ?`)
+	if err := tx.QueryRowContext(ctx, qMax, pr.RepoSlug).Scan(&nextNum); err != nil {
+		return nil, err
+	}
+	pr.Number = nextNum
+
+	qIns := s.rebind(`INSERT INTO pull_requests
+		(id, number, repo_slug, title, description, source_branch, target_branch, status, author_user_id, merge_sha, created_at, updated_at, merged_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if _, err := tx.ExecContext(ctx, qIns,
+		pr.ID, pr.Number, pr.RepoSlug, pr.Title, pr.Description, pr.SourceBranch, pr.TargetBranch,
+		pr.Status, pr.AuthorUserID, pr.MergeSHA, pr.CreatedAt, pr.UpdatedAt, pr.MergedAt,
+	); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+
+	if u, err := s.GetUserByID(ctx, pr.AuthorUserID); err == nil {
+		pr.AuthorUsername = u.Username
+	}
+	return &pr, nil
+}
+
+func (s *SQLStore) ListPullRequests(ctx context.Context, repoSlug string) ([]PullRequest, error) {
+	q := s.rebind(`SELECT pr.id, pr.number, pr.repo_slug, pr.title, pr.description, pr.source_branch, pr.target_branch,
+		pr.status, pr.author_user_id, u.username, pr.merge_sha, pr.created_at, pr.updated_at, pr.merged_at
+		FROM pull_requests pr
+		JOIN users u ON u.id = pr.author_user_id
+		WHERE pr.repo_slug = ?
+		ORDER BY pr.number DESC`)
+	rows, err := s.db.QueryContext(ctx, q, strings.ToLower(strings.TrimSpace(repoSlug)))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []PullRequest
+	for rows.Next() {
+		var pr PullRequest
+		if err := rows.Scan(
+			&pr.ID, &pr.Number, &pr.RepoSlug, &pr.Title, &pr.Description, &pr.SourceBranch, &pr.TargetBranch,
+			&pr.Status, &pr.AuthorUserID, &pr.AuthorUsername, &pr.MergeSHA, &pr.CreatedAt, &pr.UpdatedAt, &pr.MergedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, pr)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLStore) GetPullRequest(ctx context.Context, repoSlug, id string) (*PullRequest, error) {
+	q := s.rebind(`SELECT pr.id, pr.number, pr.repo_slug, pr.title, pr.description, pr.source_branch, pr.target_branch,
+		pr.status, pr.author_user_id, u.username, pr.merge_sha, pr.created_at, pr.updated_at, pr.merged_at
+		FROM pull_requests pr
+		JOIN users u ON u.id = pr.author_user_id
+		WHERE pr.repo_slug = ? AND pr.id = ?`)
+	var pr PullRequest
+	err := s.db.QueryRowContext(ctx, q, strings.ToLower(strings.TrimSpace(repoSlug)), id).Scan(
+		&pr.ID, &pr.Number, &pr.RepoSlug, &pr.Title, &pr.Description, &pr.SourceBranch, &pr.TargetBranch,
+		&pr.Status, &pr.AuthorUserID, &pr.AuthorUsername, &pr.MergeSHA, &pr.CreatedAt, &pr.UpdatedAt, &pr.MergedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &pr, err
+}
+
+func (s *SQLStore) UpdatePullRequestStatus(ctx context.Context, id, status, mergeSHA string, updatedAt, mergedAt int64) error {
+	q := s.rebind(`UPDATE pull_requests SET status = ?, merge_sha = ?, updated_at = ?, merged_at = ? WHERE id = ?`)
+	res, err := s.db.ExecContext(ctx, q, status, mergeSHA, updatedAt, mergedAt, id)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err == nil && affected == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
 func (s *SQLStore) CreateSSHKey(ctx context.Context, key SSHKey) error {
 	q := s.rebind(`INSERT INTO ssh_keys (id, user_id, title, public_key, fingerprint, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
 	_, err := s.db.ExecContext(ctx, q, key.ID, key.UserID, key.Title, key.PublicKey, key.Fingerprint, key.CreatedAt)
@@ -759,7 +921,7 @@ func (s *SQLStore) CompleteBlob(ctx context.Context, id string, chunkCount int, 
 // ExportSnapshot dumps the entire store with a cryptographic SHA-256 integrity digest over all ciphertexts.
 func (s *SQLStore) ExportSnapshot(ctx context.Context) (*Snapshot, error) {
 	snap := &Snapshot{
-		Version:      3,
+		Version:      4,
 		SourceDriver: s.dialect,
 		ExportedAt:   time.Now().UnixMilli(),
 	}
@@ -833,6 +995,22 @@ func (s *SQLStore) ExportSnapshot(ctx context.Context) (*Snapshot, error) {
 		return nil, err
 	}
 	snap.Repositories = repos
+
+	prRows, err := s.db.QueryContext(ctx, `SELECT id, number, repo_slug, title, description, source_branch, target_branch, status, author_user_id, merge_sha, created_at, updated_at, merged_at FROM pull_requests ORDER BY created_at ASC, number ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer prRows.Close()
+	for prRows.Next() {
+		var pr PullRequest
+		if err := prRows.Scan(
+			&pr.ID, &pr.Number, &pr.RepoSlug, &pr.Title, &pr.Description, &pr.SourceBranch, &pr.TargetBranch,
+			&pr.Status, &pr.AuthorUserID, &pr.MergeSHA, &pr.CreatedAt, &pr.UpdatedAt, &pr.MergedAt,
+		); err != nil {
+			return nil, err
+		}
+		snap.PullRequests = append(snap.PullRequests, pr)
+	}
 
 	skRows, err := s.db.QueryContext(ctx, `SELECT id, user_id, title, public_key, fingerprint, created_at FROM ssh_keys ORDER BY created_at ASC`)
 	if err != nil {
@@ -938,6 +1116,15 @@ func (s *SQLStore) ImportSnapshot(ctx context.Context, snap *Snapshot) error {
 		q := s.rebind(`INSERT INTO repositories (id, slug, description, default_branch, linked_channel_id, is_private, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`)
 		if _, err := tx.ExecContext(ctx, q, r.ID, r.Slug, r.Description, r.DefaultBranch, r.LinkedChannelID, priv, r.CreatedBy, r.CreatedAt, r.UpdatedAt); err != nil {
 			return fmt.Errorf("import repository %s: %w", r.Slug, err)
+		}
+	}
+	for _, pr := range snap.PullRequests {
+		q := s.rebind(`INSERT INTO pull_requests (id, number, repo_slug, title, description, source_branch, target_branch, status, author_user_id, merge_sha, created_at, updated_at, merged_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`)
+		if _, err := tx.ExecContext(ctx, q,
+			pr.ID, pr.Number, pr.RepoSlug, pr.Title, pr.Description, pr.SourceBranch, pr.TargetBranch,
+			pr.Status, pr.AuthorUserID, pr.MergeSHA, pr.CreatedAt, pr.UpdatedAt, pr.MergedAt,
+		); err != nil {
+			return fmt.Errorf("import pull request #%d (%s): %w", pr.Number, pr.RepoSlug, err)
 		}
 	}
 	for _, sk := range snap.SSHKeys {

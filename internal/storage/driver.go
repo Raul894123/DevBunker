@@ -114,6 +114,23 @@ type EncryptedBlob struct {
 	CreatedAt     int64  `json:"created_at"`
 }
 
+type PullRequest struct {
+	ID             string `json:"id"`
+	Number         int    `json:"number"`
+	RepoSlug       string `json:"repo_slug"`
+	Title          string `json:"title"`
+	Description    string `json:"description"`
+	SourceBranch   string `json:"source_branch"`
+	TargetBranch   string `json:"target_branch"`
+	Status         string `json:"status"` // "open", "merged", "closed"
+	AuthorUserID   string `json:"author_user_id"`
+	AuthorUsername string `json:"author_username,omitempty"`
+	MergeSHA       string `json:"merge_sha,omitempty"`
+	CreatedAt      int64  `json:"created_at"`
+	UpdatedAt      int64  `json:"updated_at"`
+	MergedAt       int64  `json:"merged_at,omitempty"`
+}
+
 // Snapshot holds a full database export for lossless SQLite <-> PostgreSQL switching.
 type Snapshot struct {
 	Version          int                `json:"version"`
@@ -127,6 +144,7 @@ type Snapshot struct {
 	WrappedEpochKeys []WrappedEpochKey  `json:"wrapped_epoch_keys"`
 	Messages         []EncryptedMessage `json:"messages"`
 	Repositories     []Repository       `json:"repositories"`
+	PullRequests     []PullRequest      `json:"pull_requests,omitempty"`
 	SSHKeys          []SSHKey           `json:"ssh_keys"`
 	EncryptedBlobs   []EncryptedBlob    `json:"encrypted_blobs"`
 	CiphertextSHA256 string             `json:"ciphertext_sha256"`
@@ -150,6 +168,7 @@ type Store interface {
 	GetUserByUsername(ctx context.Context, username string) (*User, error)
 	GetUserByID(ctx context.Context, id string) (*User, error)
 	ListUsers(ctx context.Context) ([]User, error)
+	RevokeUser(ctx context.Context, userID string) error
 
 	// Invites
 	CreateInvite(ctx context.Context, inv Invite) error
@@ -169,6 +188,7 @@ type Store interface {
 	ListAllChannels(ctx context.Context) ([]Channel, error)
 	AddChannelMember(ctx context.Context, channelID, userID string, joinedAt int64) error
 	IsChannelMember(ctx context.Context, channelID, userID string) (bool, error)
+	UpdateChannelEpoch(ctx context.Context, channelID string, nextEpoch int64) error
 
 	// Wrapped E2EE Channel Epoch Keys
 	SaveWrappedEpochKeys(ctx context.Context, keys []WrappedEpochKey) error
@@ -179,11 +199,16 @@ type Store interface {
 	ListEncryptedMessages(ctx context.Context, channelID string, sinceSeq int64, limit int) ([]EncryptedMessage, error)
 	CountAllMessages(ctx context.Context) (int64, error)
 
-	// Git Repositories & SSH Keys (Phase 2)
+	// Git Repositories, Pull Requests & SSH Keys (Phase 2+)
 	CreateRepository(ctx context.Context, repo Repository) error
 	GetRepositoryBySlug(ctx context.Context, slug string) (*Repository, error)
 	ListRepositories(ctx context.Context) ([]Repository, error)
 	TouchRepositoryUpdated(ctx context.Context, slug string, updatedAt int64) error
+
+	CreatePullRequest(ctx context.Context, pr PullRequest) (*PullRequest, error)
+	ListPullRequests(ctx context.Context, repoSlug string) ([]PullRequest, error)
+	GetPullRequest(ctx context.Context, repoSlug, id string) (*PullRequest, error)
+	UpdatePullRequestStatus(ctx context.Context, id, status, mergeSHA string, updatedAt, mergedAt int64) error
 
 	CreateSSHKey(ctx context.Context, key SSHKey) error
 	ListSSHKeysByUser(ctx context.Context, userID string) ([]SSHKey, error)

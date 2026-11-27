@@ -113,7 +113,7 @@
   <rect x="897" y="42" width="301" height="552" fill="#0E0E11" />
   <text x="912" y="68" fill="#62626D" font-family="ui-monospace, Consolas, monospace" font-size="10.5" font-weight="700">NODE TELEMETRY</text>
   <text x="912" y="96" fill="#62626D" font-family="ui-monospace, Consolas, monospace" font-size="11">VERSION</text>
-  <text x="1182" y="96" text-anchor="end" fill="#EDEDF0" font-family="ui-monospace, Consolas, monospace" font-size="11">v0.6.1</text>
+  <text x="1182" y="96" text-anchor="end" fill="#EDEDF0" font-family="ui-monospace, Consolas, monospace" font-size="11">v0.7.0</text>
   <text x="912" y="120" fill="#62626D" font-family="ui-monospace, Consolas, monospace" font-size="11">DB_DRIVER</text>
   <text x="1182" y="120" text-anchor="end" fill="#4ADE80" font-family="ui-monospace, Consolas, monospace" font-size="11">postgres</text>
   <text x="912" y="144" fill="#62626D" font-family="ui-monospace, Consolas, monospace" font-size="11">GIT_SSH</text>

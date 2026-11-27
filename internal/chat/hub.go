@@ -126,3 +126,25 @@ func (h *Hub) BroadcastAll(ev Event) {
 		}
 	}
 }
+
+// DisconnectUser forcibly closes all active WebSocket connections for a revoked user.
+func (h *Hub) DisconnectUser(userID string) {
+	h.mu.Lock()
+	conns, ok := h.byUser[userID]
+	if ok {
+		delete(h.byUser, userID)
+		for conn := range conns {
+			delete(h.clients, conn)
+			close(conn.Send)
+		}
+	}
+	online := h.onlineUsersLocked()
+	h.mu.Unlock()
+
+	if ok {
+		h.BroadcastAll(Event{
+			Type:    "presence.sync",
+			Payload: online,
+		})
+	}
+}
