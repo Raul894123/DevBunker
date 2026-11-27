@@ -6,6 +6,10 @@ Built for engineering teams of **2 to 500+ developers** who want source code, en
 
 ---
 
+![DevBunker Live Demo](https://raw.githubusercontent.com/Raul894123/DevBunker/main/assets/demo.gif)
+
+---
+
 ## Navigation
 
 | Section | English | На русском |

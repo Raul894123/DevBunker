@@ -5,6 +5,7 @@
 *.bak
 /bin/
 /dist/
+/media-kit/
 
 # Local runtime & bunker data (never commit keys, DBs, or repos!)
 /data/

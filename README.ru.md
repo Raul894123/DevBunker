@@ -52,8 +52,14 @@
 ## Превью рабочего пространства
 
 <div align="center">
-  <img src="assets/ui-preview.svg" alt="Интерфейс DevBunker" width="100%" />
+  <img src="assets/demo.gif" alt="Живое демо DevBunker" width="100%" />
 </div>
+
+<details>
+<summary><b>Нажми, чтобы открыть статичную схему интерфейса и «Push to Repo»</b></summary>
+<br />
+<img src="assets/ui-preview.svg" alt="Интерфейс DevBunker" width="100%" />
+</details>
 
 ### Главные фишки
 

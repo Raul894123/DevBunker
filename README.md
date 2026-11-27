@@ -52,8 +52,14 @@ Today, private engineering teams face a painful choice: upload proprietary sourc
 ## Code-Native Workspace Preview
 
 <div align="center">
-  <img src="assets/ui-preview.svg" alt="DevBunker UI Preview" width="100%" />
+  <img src="assets/demo.gif" alt="DevBunker Live Demo" width="100%" />
 </div>
+
+<details>
+<summary><b>Click to inspect static "Push to Repo" interface diagram</b></summary>
+<br />
+<img src="assets/ui-preview.svg" alt="DevBunker UI Preview" width="100%" />
+</details>
 
 ### Signature Features
 
